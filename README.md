@@ -7,6 +7,7 @@
 - `index.html` — 실제로 쓰는 위젯. 구글 캘린더 기본 임베드를 그대로 띄웁니다. **API 키가 필요 없습니다.** (캘린더가 공개 상태여야 함)
 - `calendar.html` — 같은 임베드를 감싼 예전 형식. 북마크용으로 남겨 둡니다.
 - `fullcalendar.html` — FullCalendar UI + 한국 공휴일 표시 버전. 구글 API 키를 넣어야 동작합니다(아래 설명). 지금은 사용하지 않습니다.
+- `cad/index.html` — 갤럭시탭 CAD 도면 뷰어 & 견적 계산기 (DWG/DXF 뷰어·치수 측정·견적). https://mtswork.github.io/my-CALENDAR/cad/ — 견적 단가는 기본값을 비워 두었고 표에서 직접 입력하면 기기에 저장됩니다.
 
 ## 공개(public) 캘린더 전제
 
