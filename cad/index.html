@@ -319,6 +319,28 @@
       font-weight: 600;
       color: var(--text-main);
     }
+    .quote-table .price-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 5px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .quote-table input.price-input {
+      width: 92px;
+      padding: 3px 6px;
+      background: #0f121a;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--accent-cyan);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-align: right;
+    }
+    .quote-table input.price-input::placeholder {
+      color: rgba(148, 163, 184, 0.55);
+    }
 
     .sidebar-footer {
       padding: 14px 18px;
@@ -1339,6 +1361,7 @@
           <td>
             <div style="font-weight:600; color:var(--text-main);">${item.name}</div>
             <div style="font-size:11px; color:var(--text-muted);">${item.desc}</div>
+            <div class="price-row">단가 <input type="number" class="price-input" data-idx="${index}" inputmode="numeric" value="${item.price ? item.price : ''}" placeholder="직접 입력" /> 원</div>
           </td>
           <td style="text-align:right;">
             <input type="number" class="qty-input" data-idx="${index}" value="${item.qty}" step="0.1" />
@@ -1348,6 +1371,19 @@
         `;
         tbody.appendChild(tr);
       });
+      refreshQuoteTotals();
+    }
+
+    // 표를 다시 그리지 않고 금액/합계만 갱신 (입력 중 포커스 유지)
+    function refreshQuoteTotals() {
+      const tbody = document.getElementById('quoteTableBody');
+      let subtotal = 0;
+      quoteItems.forEach((item, index) => {
+        const itemSum = (item.qty || 0) * (item.price || 0);
+        subtotal += itemSum;
+        const cell = tbody.children[index] && tbody.children[index].querySelector('td.amount');
+        if (cell) cell.textContent = Math.round(itemSum).toLocaleString();
+      });
       const vat = Math.round(subtotal * 0.1);
       document.getElementById('subtotalVal').textContent = Math.round(subtotal).toLocaleString() + ' 원';
       document.getElementById('vatVal').textContent = vat.toLocaleString() + ' 원';
@@ -1356,10 +1392,13 @@
     }
 
     document.getElementById('quoteTableBody').addEventListener('input', (e) => {
+      const idx = parseInt(e.target.dataset.idx);
       if (e.target.classList.contains('qty-input')) {
-        const idx = parseInt(e.target.dataset.idx);
         quoteItems[idx].qty = parseFloat(e.target.value) || 0;
-        renderQuoteTable();
+        refreshQuoteTotals();
+      } else if (e.target.classList.contains('price-input')) {
+        quoteItems[idx].price = parseFloat(e.target.value) || 0;
+        refreshQuoteTotals();
       }
     });
 
@@ -1394,9 +1433,14 @@
         resetPending = false;
         e.target.textContent = '기본값 리셋';
         e.target.style.color = 'var(--text-muted)';
-        quoteItems = JSON.parse(JSON.stringify(defaultQuoteItems));
+        // 이미 입력해 둔 단가는 보존하고 항목/수량만 기본값으로
+        const savedPrices = {};
+        quoteItems.forEach(i => { if (i.price) savedPrices[i.id] = i.price; });
+        quoteItems = JSON.parse(JSON.stringify(defaultQuoteItems)).map(i => ({
+          ...i, price: savedPrices[i.id] || 0
+        }));
         renderQuoteTable();
-        showToast('견적 항목이 초기화되었습니다.');
+        showToast('견적 항목이 초기화되었습니다. (입력한 단가는 유지)');
       }
     });
 
