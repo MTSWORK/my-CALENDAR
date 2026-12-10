@@ -1,0 +1,19 @@
+{
+  "name": "MTS CAD 도면 뷰어 & 견적 계산기",
+  "short_name": "MTS CAD",
+  "description": "갤럭시 탭 S8 울트라 전용 DWG/DXF 도면 뷰어 및 실시간 견적 계산기",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
