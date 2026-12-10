@@ -1,0 +1,1740 @@
+<!doctype html>
+<html lang="ko" data-wide>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>갤럭시탭 CAD 도면 뷰어 & 견적 계산기</title>
+  <style>
+    :root {
+      --bg-dark: #0a0c10;
+      --bg-panel: #12151e;
+      --bg-card: #1a1e2c;
+      --bg-card-hover: #222738;
+      --border: #282f44;
+      --border-focus: #3b82f6;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent-cyan: #00e5ff;
+      --accent-blue: #3b82f6;
+      --accent-amber: #f59e0b;
+      --accent-emerald: #10b981;
+      --accent-rose: #f43f5e;
+      --font-mono: 'JetBrains Mono', Consolas, monospace;
+      --font-sans: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%;
+      background: var(--bg-dark);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      overflow: hidden;
+      user-select: none;
+    }
+
+    #app-container {
+      display: flex;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      position: relative;
+    }
+
+    #canvas-container {
+      flex: 1;
+      position: relative;
+      background: #08090d;
+      overflow: hidden;
+      cursor: crosshair;
+    }
+    #cad-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+    }
+
+    /* 상단 상태 HUD */
+    .top-hud {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      background: rgba(18, 21, 30, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      backdrop-filter: blur(12px);
+      z-index: 20;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+      max-width: calc(100% - 76px);
+    }
+    .hud-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .hud-chip strong {
+      color: var(--text-main);
+      font-family: var(--font-mono);
+    }
+    .hud-chip .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge-s8 {
+      background: rgba(59, 130, 246, 0.2);
+      color: #60a5fa;
+      border: 1px solid rgba(59, 130, 246, 0.4);
+    }
+    .badge-pen {
+      background: rgba(16, 185, 129, 0.2);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.4);
+    }
+
+    /* 측정 중 액션 바 (완료 / 점 취소) */
+    #measure-action-bar {
+      position: absolute;
+      top: 66px;
+      left: 14px;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: rgba(18, 21, 30, 0.92);
+      border: 1px solid var(--accent-cyan);
+      border-radius: 10px;
+      z-index: 22;
+      box-shadow: 0 4px 16px rgba(0, 229, 255, 0.2);
+    }
+    .action-pill {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: none;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .pill-done { background: var(--accent-emerald); color: #052e16; }
+    .pill-undo { background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border); }
+    .pill-cancel { background: rgba(244, 63, 94, 0.2); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.4); }
+
+    /* 돋보기 (Magnifier / Loupe) */
+    #loupe {
+      position: absolute;
+      width: 130px;
+      height: 130px;
+      border-radius: 50%;
+      border: 2px solid var(--accent-cyan);
+      box-shadow: 0 0 20px rgba(0, 229, 255, 0.4), inset 0 0 10px rgba(0,0,0,0.8);
+      pointer-events: none;
+      display: none;
+      z-index: 30;
+      overflow: hidden;
+      background: #08090d;
+    }
+    #loupe-canvas { width: 100%; height: 100%; }
+    #loupe-cross {
+      position: absolute;
+      top: 50%; left: 50%;
+      width: 16px; height: 16px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+    #loupe-cross::before, #loupe-cross::after {
+      content: '';
+      position: absolute;
+      background: var(--accent-cyan);
+    }
+    #loupe-cross::before { top: 7px; left: 0; width: 16px; height: 2px; }
+    #loupe-cross::after { top: 0; left: 7px; width: 2px; height: 16px; }
+
+    /* 하단 플로팅 툴바 */
+    .floating-toolbar {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 10px;
+      background: rgba(18, 21, 30, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      backdrop-filter: blur(16px);
+      box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+      z-index: 25;
+      max-width: 96%;
+      overflow-x: auto;
+    }
+    .tool-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 6px 11px;
+      min-width: 54px;
+      height: 50px;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .tool-btn svg { width: 18px; height: 18px; stroke-width: 2; }
+    .tool-btn:hover { background: var(--bg-card); color: var(--text-main); }
+    .tool-btn.active {
+      background: rgba(59, 130, 246, 0.18);
+      border-color: rgba(59, 130, 246, 0.6);
+      color: var(--accent-cyan);
+    }
+    .tool-btn.snap-on {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(16, 185, 129, 0.55);
+      color: #34d399;
+    }
+    .tool-btn.ortho-on {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(245, 158, 11, 0.55);
+      color: #fbbf24;
+    }
+    .tool-sep { width: 1px; height: 30px; background: var(--border); margin: 0 2px; flex-shrink: 0; }
+
+    /* 우측 사이드바 */
+    #sidebar {
+      width: 375px;
+      background: var(--bg-panel);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      z-index: 15;
+      transition: transform 0.25s ease, width 0.25s ease;
+    }
+    #sidebar.collapsed {
+      transform: translateX(100%);
+      width: 0;
+      border-left: none;
+      overflow: hidden;
+    }
+    .sidebar-header {
+      padding: 15px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sidebar-header h2 {
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sidebar-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .metric-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .metric-row { display: flex; align-items: baseline; justify-content: space-between; }
+    .metric-label { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+    .metric-value { font-family: var(--font-mono); font-size: 19px; font-weight: 700; color: var(--accent-cyan); }
+    .metric-sub { font-size: 12px; color: var(--text-muted); font-family: var(--font-mono); text-align: right; }
+    .metric-actions { display: flex; gap: 6px; margin-top: 4px; }
+    .btn-apply {
+      flex: 1;
+      padding: 8px 8px;
+      border-radius: 8px;
+      border: 1px solid rgba(0, 229, 255, 0.4);
+      background: rgba(0, 229, 255, 0.1);
+      color: var(--accent-cyan);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .quote-section-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .quote-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .quote-table th {
+      text-align: left;
+      padding: 8px 4px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+    }
+    .quote-table td {
+      padding: 8px 4px;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+      vertical-align: middle;
+    }
+    .quote-table input.qty-input {
+      width: 56px;
+      padding: 4px 6px;
+      background: #0f121a;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text-main);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      text-align: right;
+    }
+    .quote-table td.amount {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: var(--text-main);
+    }
+
+    .sidebar-footer {
+      padding: 14px 18px;
+      background: #0e1118;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .total-row { display: flex; justify-content: space-between; align-items: baseline; }
+    .total-label { font-size: 13px; color: var(--text-muted); font-weight: 600; }
+    .total-sum { font-family: var(--font-mono); font-size: 21px; font-weight: 800; color: #38bdf8; }
+    .footer-btns { display: flex; gap: 8px; }
+    .btn-main {
+      flex: 1; padding: 10px; border-radius: 10px; border: none;
+      background: #2563eb; color: #fff; font-weight: 700; font-size: 13px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .btn-sub {
+      padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--bg-card); color: var(--text-main); font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+
+    .sidebar-toggle-btn {
+      position: absolute;
+      top: 14px; right: 14px;
+      width: 42px; height: 42px;
+      border-radius: 12px;
+      background: rgba(18, 21, 30, 0.88);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; backdrop-filter: blur(12px); z-index: 20;
+    }
+
+    .modal-overlay {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.68);
+      backdrop-filter: blur(6px);
+      display: none; align-items: center; justify-content: center;
+      z-index: 100;
+    }
+    .modal-box {
+      width: 90%; max-width: 440px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px;
+      display: flex; flex-direction: column; gap: 14px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.7);
+    }
+    .modal-box h3 { font-size: 17px; font-weight: 700; }
+    .modal-box p { font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+    .input-group { display: flex; flex-direction: column; gap: 6px; }
+    .input-group label { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+    .input-group input {
+      padding: 10px 12px; background: #0a0c10; border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text-main); font-family: var(--font-mono); font-size: 15px;
+    }
+    .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+    .selectable-text {
+      user-select: text; -webkit-user-select: text;
+      width: 100%; min-height: 180px; padding: 12px;
+      background: #0a0c10; border: 1px solid var(--border); border-radius: 10px;
+      color: var(--text-main); font-family: var(--font-mono); font-size: 12px; line-height: 1.5;
+      white-space: pre-wrap; overflow-y: auto;
+    }
+  </style>
+</head>
+<body>
+  <div id="app-container">
+    <div id="canvas-container">
+      <canvas id="cad-canvas"></canvas>
+
+      <div class="top-hud">
+        <span class="hud-chip">
+          <span class="badge badge-s8">Tab S8 Ultra 14.6"</span>
+          <span class="badge badge-pen" id="penBadge">S-Pen Ready</span>
+        </span>
+        <span class="hud-chip">
+          도면: <strong id="docNameDisplay">전북대 MR Vida 표준 평면도</strong>
+        </span>
+        <span class="hud-chip">
+          스케일: <strong id="scaleRatioDisplay">1:1 (mm)</strong>
+        </span>
+      </div>
+
+      <!-- 측정 중 완료/취소 플로팅 바 -->
+      <div id="measure-action-bar">
+        <span id="measureHint" style="font-size:12px; color:var(--accent-cyan); font-weight:600; margin-right:4px;">점을 찍으세요</span>
+        <button class="action-pill pill-undo" id="btnUndoPt">↩ 이전점</button>
+        <button class="action-pill pill-done" id="btnFinishMeasure">✓ 측정 완료</button>
+        <button class="action-pill pill-cancel" id="btnCancelMeasure">✕ 취소</button>
+      </div>
+
+      <button class="sidebar-toggle-btn" id="btnToggleSidebar" title="견적/치수 패널 열기/닫기">
+        <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+        </svg>
+      </button>
+
+      <div id="loupe">
+        <canvas id="loupe-canvas" width="130" height="130"></canvas>
+        <div id="loupe-cross"></div>
+      </div>
+
+      <div id="toast" style="position:fixed; bottom:90px; left:50%; transform:translateX(-50%); background:rgba(16,185,129,0.95); color:#fff; padding:10px 20px; border-radius:12px; font-size:13px; font-weight:600; box-shadow:0 6px 20px rgba(0,0,0,0.5); z-index:200; display:none; backdrop-filter:blur(8px); white-space:nowrap;"></div>
+
+      <div class="floating-toolbar">
+        <button class="tool-btn active" id="toolSelect" data-mode="select">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M15 15l-2 5-3-2-2 4-2-1 2-4-3-1 10-1z"/></svg>
+          선택/팬
+        </button>
+        <button class="tool-btn" id="toolCalib" data-mode="calib">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/></svg>
+          스케일
+        </button>
+        <button class="tool-btn" id="toolDist" data-mode="dist">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 14l-7 7m0 0l-7-7m7 7V3"/></svg>
+          길이
+        </button>
+        <button class="tool-btn" id="toolArea" data-mode="area">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2"/></svg>
+          면적
+        </button>
+        <button class="tool-btn" id="toolRect" data-mode="rect">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+          방구획
+        </button>
+        <div class="tool-sep"></div>
+        <button class="tool-btn snap-on" id="btnToggleSnap" title="객체 스냅 (끝점/중간점/교차점/원중심)">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>
+          스냅 ON
+        </button>
+        <button class="tool-btn" id="btnToggleOrtho" title="수평/수직 직교 고정">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M4 20h16M4 20V4"/></svg>
+          직교 OFF
+        </button>
+        <div class="tool-sep"></div>
+        <button class="tool-btn" id="btnFit">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4V4zm16 0v6h-2V6h-4V4h6zM4 20v-6h2v4h4v2H4zm16 0h-6v-2h4v-4h2v6z"/></svg>
+          화면맞춤
+        </button>
+        <button class="tool-btn" id="btnOpenFile">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+          DWG/DXF
+        </button>
+        <button class="tool-btn" id="btnOpenImg">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+          사진도면
+        </button>
+        <button class="tool-btn" id="btnClear">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+          측정삭제
+        </button>
+        <input type="file" id="filePicker" style="display:none;" />
+        <input type="file" id="imgPicker" accept="image/*" style="display:none;" />
+      </div>
+    </div>
+
+    <div id="sidebar">
+      <div class="sidebar-header">
+        <h2>
+          <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+          치수 및 실시간 견적
+        </h2>
+        <span style="font-size: 11px; color: var(--accent-emerald);">MTS 공사기준</span>
+      </div>
+
+      <div class="sidebar-content">
+        <div class="metric-card">
+          <div class="metric-row">
+            <span class="metric-label">선택/측정 면적</span>
+            <span class="metric-value" id="dispArea">0.00 m²</span>
+          </div>
+          <div class="metric-sub" id="dispAreaPy">약 0.0 평</div>
+          <div class="metric-row" style="margin-top: 2px;">
+            <span class="metric-label">누적 둘레 / 길이</span>
+            <span class="metric-value" id="dispLength" style="color: var(--accent-amber);">0.00 m</span>
+          </div>
+          <div class="metric-sub" id="dispLengthMm">0 mm</div>
+          <div class="metric-actions">
+            <button class="btn-apply" id="btnApplyArea">⬡ 면적을 견적에 대입</button>
+            <button class="btn-apply" id="btnApplyLen" style="border-color: rgba(245, 158, 11, 0.4); color: var(--accent-amber); background: rgba(245, 158, 11, 0.1);">📏 길이를 견적에 대입</button>
+          </div>
+        </div>
+
+        <div class="quote-section-title">
+          <span>병원 공종별 견적 명세</span>
+          <button id="btnResetQuote" style="background:none; border:none; color:var(--text-muted); font-size:11px; cursor:pointer;">기본값 리셋</button>
+        </div>
+
+        <table class="quote-table">
+          <thead>
+            <tr>
+              <th style="width: 45%;">공종 / 항목</th>
+              <th style="width: 27%; text-align:right;">수량/단위</th>
+              <th style="width: 28%; text-align:right;">금액(원)</th>
+            </tr>
+          </thead>
+          <tbody id="quoteTableBody"></tbody>
+        </table>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="total-row">
+          <span class="total-label">공급가액</span>
+          <span style="font-family:var(--font-mono); font-size:14px;" id="subtotalVal">0 원</span>
+        </div>
+        <div class="total-row">
+          <span class="total-label">부가세 (10%)</span>
+          <span style="font-family:var(--font-mono); font-size:12px; color:var(--text-muted);" id="vatVal">0 원</span>
+        </div>
+        <div class="total-row" style="border-top:1px solid rgba(255,255,255,0.08); padding-top:6px;">
+          <span class="total-label" style="font-weight:700; color:var(--text-main);">견적 합계</span>
+          <span class="total-sum" id="totalVal">0 원</span>
+        </div>
+        <div class="footer-btns">
+          <button class="btn-sub" id="btnCopyQuote">📋 요약복사</button>
+          <button class="btn-main" id="btnPrint">🖨️ 견적서 인쇄/PDF</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 스케일 보정 모달 -->
+  <div class="modal-overlay" id="calibModal">
+    <div class="modal-box">
+      <h3>📐 도면 스케일 보정 (Calibration)</h3>
+      <p>도면상 기준선 두 지점을 측정했습니다.<br />실제 치수(mm)를 입력하면 전체 도면 스케일이 맞춰집니다.</p>
+      <div class="input-group">
+        <label>현재 도면상 거리</label>
+        <input type="text" id="measuredPxInput" readonly />
+      </div>
+      <div class="input-group">
+        <label>실제 거리 입력 (mm 단위, 예: 7200)</label>
+        <input type="number" id="realMmInput" placeholder="예: 7200" />
+      </div>
+      <div class="modal-buttons">
+        <button class="btn-sub" id="btnCancelCalib">취소</button>
+        <button class="btn-main" id="btnConfirmCalib">보정 적용</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 견적 텍스트 보기 모달 -->
+  <div class="modal-overlay" id="quoteModal">
+    <div class="modal-box" style="max-width: 520px;">
+      <h3>📋 견적 요약 텍스트</h3>
+      <p>아래 텍스트를 길게 누르거나 전체 선택해 복사하실 수 있습니다.</p>
+      <textarea class="selectable-text" id="quoteSummaryText" readonly></textarea>
+      <div class="modal-buttons">
+        <button class="btn-main" id="btnCloseQuoteModal">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { LibreDwg, Dwg_File_Type } from './vendor/dist/libredwg-web.js';
+    import createModule from './vendor/wasm/libredwg-web.js';
+
+    let libredwgInstance = null;
+    async function getLibreDwg() {
+      if (!libredwgInstance) {
+        const [c0, c1, c2, c3] = await Promise.all([
+          import('./vendor/wasm/chunk_0.js'),
+          import('./vendor/wasm/chunk_1.js'),
+          import('./vendor/wasm/chunk_2.js'),
+          import('./vendor/wasm/chunk_3.js')
+        ]);
+        const parts = [c0.chunk, c1.chunk, c2.chunk, c3.chunk].map(b64 => {
+          const bin = atob(b64);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          return arr;
+        });
+        const totalLen = parts.reduce((acc, p) => acc + p.length, 0);
+        const wasmBinary = new Uint8Array(totalLen);
+        let offset = 0;
+        for (const p of parts) {
+          wasmBinary.set(p, offset);
+          offset += p.length;
+        }
+        const wasmInstance = await createModule({ wasmBinary });
+        libredwgInstance = LibreDwg.createByWasmInstance(wasmInstance);
+      }
+      return libredwgInstance;
+    }
+
+    let toastTimer = null;
+    function showToast(msg, isWarn = false, persist = false) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.background = isWarn ? 'rgba(244, 63, 94, 0.95)' : 'rgba(16, 185, 129, 0.95)';
+      t.style.display = 'block';
+      clearTimeout(toastTimer);
+      if (!persist) {
+        toastTimer = setTimeout(() => { t.style.display = 'none'; }, 2800);
+      }
+    }
+
+    const defaultQuoteItems = [
+      { id: 'rf_shield', cat: '차폐', name: 'RF실드룸 차폐패널', unit: 'm²', price: 0, qty: 36.0, desc: '촬영실 바닥/천장/벽체 구리차폐' },
+      { id: 'shield_door', cat: '차폐', name: 'RF 실드도어(1200x2100)', unit: '개소', price: 0, qty: 1, desc: '에어락 실드 도어' },
+      { id: 'shield_win', cat: '차폐', name: 'RF 조작창(1200x900)', unit: '개소', price: 0, qty: 1, desc: '이중 차폐유리' },
+      { id: 'access_floor', cat: '건축', name: '조정실 악세스플로어', unit: 'm²', price: 0, qty: 14.0, desc: '전도성 타일 마감' },
+      { id: 'sound_wall', cat: '건축', name: '촬영실 흡음판 마감', unit: 'm²', price: 0, qty: 45.0, desc: '유백색 방염 흡음판' },
+      { id: 'ceiling_tex', cat: '건축', name: '기계실 T-BAR 흡음텍스', unit: 'm²', price: 0, qty: 12.0, desc: '금속 T-BAR 틀 + 텍스' },
+      { id: 'gas_pipe', cat: '설비', name: '의료가스 배관/아울렛', unit: 'm', price: 0, qty: 18.0, desc: 'O2, Suction 산소배관' },
+      { id: 'temp_wall', cat: '가설', name: '가설칸막이 및 보양', unit: 'm', price: 0, qty: 16.0, desc: '비산먼지 방지 칸막이' }
+    ];
+    let quoteItems = JSON.parse(localStorage.getItem('galaxy_cad_quote_items') || 'null') || defaultQuoteItems;
+
+    const state = {
+      docName: '전북대 MR Vida 표준 평면도',
+      unitScale: 1.0, // 도면 1단위당 실제 mm 배율 (보정 시 변경)
+      view: { x: 80, y: 80, zoom: 0.08 }, // world -> screen: sx = wx * zoom + view.x
+      mode: 'select',
+      osnapEnabled: true,
+      orthoEnabled: false,
+      points: [],
+      completedMeasurements: [],
+      isDragging: false,
+      dragStart: { x: 0, y: 0 },
+      activePointers: new Map(),
+      lastPinchDist: 0,
+      isPenActive: false,
+      cursor: { sx: 0, sy: 0, wx: 0, wy: 0 },
+      snapped: null, // { wx, wy, type, label }
+      bgImage: null,
+      entities: [],
+      snapSegments: [], // { x1, y1, x2, y2 }
+      snapPoints: [],   // { x, y, type, label }
+      bounds: { minX: 0, minY: 0, maxX: 10800, maxY: 8600 }
+    };
+
+    const canvas = document.getElementById('cad-canvas');
+    const ctx = canvas.getContext('2d');
+    const loupe = document.getElementById('loupe');
+    const loupeCanvas = document.getElementById('loupe-canvas');
+    const loupeCtx = loupeCanvas.getContext('2d');
+
+    function resizeCanvas() {
+      const container = document.getElementById('canvas-container');
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = container.clientWidth * dpr;
+      canvas.height = container.clientHeight * dpr;
+      render();
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    // --- 스냅 인덱스 구축 (도면 로드 시 1회 실행으로 초고속 스냅) ---
+    function rebuildSnapIndex() {
+      const segs = [];
+      const pts = [];
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+      function expandBounds(x, y) {
+        if (!isFinite(x) || !isFinite(y)) return;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+
+      function addSeg(x1, y1, x2, y2) {
+        expandBounds(x1, y1);
+        expandBounds(x2, y2);
+        segs.push({ x1, y1, x2, y2 });
+        pts.push({ x: x1, y: y1, type: 'end', label: '끝점' });
+        pts.push({ x: x2, y: y2, type: 'end', label: '끝점' });
+        pts.push({ x: (x1 + x2) / 2, y: (y1 + y2) / 2, type: 'mid', label: '중간점' });
+      }
+
+      state.entities.forEach(ent => {
+        if (ent.type === 'LINE') {
+          addSeg(ent.x1, ent.y1, ent.x2, ent.y2);
+        } else if (ent.type === 'RECT') {
+          const x = ent.x, y = ent.y, w = ent.w, h = ent.h;
+          addSeg(x, y, x + w, y);
+          addSeg(x + w, y, x + w, y + h);
+          addSeg(x + w, y + h, x, y + h);
+          addSeg(x, y + h, x, y);
+        } else if (ent.type === 'POLYLINE' && ent.points.length >= 2) {
+          for (let i = 0; i < ent.points.length - 1; i++) {
+            addSeg(ent.points[i].x, ent.points[i].y, ent.points[i + 1].x, ent.points[i + 1].y);
+          }
+          if (ent.closed && ent.points.length >= 3) {
+            const last = ent.points[ent.points.length - 1];
+            addSeg(last.x, last.y, ent.points[0].x, ent.points[0].y);
+          }
+        } else if (ent.type === 'CIRCLE') {
+          expandBounds(ent.cx - ent.r, ent.cy - ent.r);
+          expandBounds(ent.cx + ent.r, ent.cy + ent.r);
+          pts.push({ x: ent.cx, y: ent.cy, type: 'center', label: '중심' });
+          pts.push({ x: ent.cx + ent.r, y: ent.cy, type: 'quad', label: '사분점' });
+          pts.push({ x: ent.cx - ent.r, y: ent.cy, type: 'quad', label: '사분점' });
+          pts.push({ x: ent.cx, y: ent.cy + ent.r, type: 'quad', label: '사분점' });
+          pts.push({ x: ent.cx, y: ent.cy - ent.r, type: 'quad', label: '사분점' });
+        } else if (ent.type === 'ARC') {
+          expandBounds(ent.cx - ent.r, ent.cy - ent.r);
+          expandBounds(ent.cx + ent.r, ent.cy + ent.r);
+          pts.push({ x: ent.cx, y: ent.cy, type: 'center', label: '중심' });
+          const p1 = { x: ent.cx + ent.r * Math.cos(ent.startAngle), y: ent.cy - ent.r * Math.sin(ent.startAngle) };
+          const p2 = { x: ent.cx + ent.r * Math.cos(ent.endAngle), y: ent.cy - ent.r * Math.sin(ent.endAngle) };
+          pts.push({ x: p1.x, y: p1.y, type: 'end', label: '끝점' });
+          pts.push({ x: p2.x, y: p2.y, type: 'end', label: '끝점' });
+        }
+      });
+
+      if (!isFinite(minX)) {
+        minX = 0; minY = 0; maxX = 10000; maxY = 8000;
+      }
+      state.snapSegments = segs;
+      state.snapPoints = pts;
+      state.bounds = { minX, minY, maxX, maxY };
+    }
+
+    // 두 선분 교차점 계산
+    function segmentIntersection(s1, s2) {
+      const a1 = s1.y2 - s1.y1, b1 = s1.x1 - s1.x2, c1 = a1 * s1.x1 + b1 * s1.y1;
+      const a2 = s2.y2 - s2.y1, b2 = s2.x1 - s2.x2, c2 = a2 * s2.x1 + b2 * s2.y1;
+      const det = a1 * b2 - a2 * b1;
+      if (Math.abs(det) < 1e-9) return null;
+      const x = (b2 * c1 - b1 * c2) / det;
+      const y = (a1 * c2 - a2 * c1) / det;
+      const eps = 1e-4;
+      if (x >= Math.min(s1.x1, s1.x2) - eps && x <= Math.max(s1.x1, s1.x2) + eps &&
+          y >= Math.min(s1.y1, s1.y2) - eps && y <= Math.max(s1.y1, s1.y2) + eps &&
+          x >= Math.min(s2.x1, s2.x2) - eps && x <= Math.max(s2.x1, s2.x2) + eps &&
+          y >= Math.min(s2.y1, s2.y2) - eps && y <= Math.max(s2.y1, s2.y2) + eps) {
+        return { x, y };
+      }
+      return null;
+    }
+
+    // 현재 커서 위치에서 최적 OSNAP 점 찾기
+    function findSnapPoint(sx, sy) {
+      if (!state.osnapEnabled) return null;
+      const threshPx = state.isPenActive ? 22 : 26;
+      const threshWorld = threshPx / state.view.zoom;
+      const cursorW = screenToWorld(sx, sy);
+
+      let best = null;
+      let bestDist = threshPx;
+
+      // 1) 끝점, 중간점, 중심점, 사분점 우선순위 탐색 (끝점 우선 가중치)
+      for (let i = 0; i < state.snapPoints.length; i++) {
+        const pt = state.snapPoints[i];
+        if (Math.abs(pt.x - cursorW.x) > threshWorld || Math.abs(pt.y - cursorW.y) > threshWorld) continue;
+        const sp = worldToScreen(pt.x, pt.y);
+        const d = Math.hypot(sp.x - sx, sp.y - sy);
+        const priorityBias = pt.type === 'end' ? 0.75 : (pt.type === 'center' ? 0.85 : 1.0);
+        if (d < threshPx && d * priorityBias < bestDist) {
+          bestDist = d * priorityBias;
+          best = { wx: pt.x, wy: pt.y, type: pt.type, label: pt.label };
+        }
+      }
+
+      // 2) 근접 선분 간 교차점 탐색
+      if (state.snapSegments.length <= 2500) {
+        const nearSegs = [];
+        for (let i = 0; i < state.snapSegments.length; i++) {
+          const s = state.snapSegments[i];
+          const minSx = Math.min(s.x1, s.x2) - threshWorld;
+          const maxSx = Math.max(s.x1, s.x2) + threshWorld;
+          const minSy = Math.min(s.y1, s.y2) - threshWorld;
+          const maxSy = Math.max(s.y1, s.y2) + threshWorld;
+          if (cursorW.x >= minSx && cursorW.x <= maxSx && cursorW.y >= minSy && cursorW.y <= maxSy) {
+            nearSegs.push(s);
+          }
+        }
+        for (let i = 0; i < nearSegs.length && i < 25; i++) {
+          for (let j = i + 1; j < nearSegs.length && j < 25; j++) {
+            const inter = segmentIntersection(nearSegs[i], nearSegs[j]);
+            if (inter) {
+              const sp = worldToScreen(inter.x, inter.y);
+              const d = Math.hypot(sp.x - sx, sp.y - sy);
+              if (d < threshPx && d * 0.8 < bestDist) {
+                bestDist = d * 0.8;
+                best = { wx: inter.x, wy: inter.y, type: 'inter', label: '교차점' };
+              }
+            }
+          }
+        }
+      }
+      return best;
+    }
+
+    // --- 프리셋 도면 로드 ---
+    function loadMrPreset() {
+      state.docName = '전북대 MR Vida 3.0T 표준 평면도';
+      state.unitScale = 1.0;
+      document.getElementById('docNameDisplay').textContent = state.docName;
+      document.getElementById('scaleRatioDisplay').textContent = '1:1 (mm)';
+      state.entities = [
+        { type: 'RECT', x: 0, y: 0, w: 7200, h: 5000, layer: 'WALL', color: '#60a5fa', label: 'MR 촬영실 (7.2m x 5.0m)' },
+        { type: 'RECT', x: 7200, y: 0, w: 3600, h: 5000, layer: 'WALL', color: '#38bdf8', label: '조정실 (3.6m x 5.0m)' },
+        { type: 'RECT', x: 0, y: 5000, w: 4200, h: 3600, layer: 'WALL', color: '#818cf8', label: 'MR 기계실 (4.2m x 3.6m)' },
+        { type: 'RECT', x: 4200, y: 5000, w: 3000, h: 3600, layer: 'WALL', color: '#94a3b8', label: '장비반입구 (3.0m x 3.6m)' },
+        { type: 'CIRCLE', cx: 3600, cy: 2500, r: 1200, layer: 'EQUIP', color: '#f43f5e', label: 'MAGNETOM Vida 3.0T' },
+        { type: 'RECT', x: 3600, y: 2200, w: 2200, h: 600, layer: 'EQUIP', color: '#fb7185', label: '환자 테이블' },
+        { type: 'LINE', x1: 7200, y1: 1500, x2: 7200, y2: 2700, layer: 'SHIELD', color: '#00e5ff', width: 4, label: '차폐도어 1200' },
+        { type: 'LINE', x1: 7200, y1: 3200, x2: 7200, y2: 4400, layer: 'SHIELD', color: '#ffe600', width: 4, label: '조작창 1200x900' },
+        { type: 'RECT', x: 7600, y: 3200, w: 2600, h: 800, layer: 'FURN', color: '#34d399', label: '조작 콘솔 데스크' },
+        { type: 'RECT', x: 200, y: 200, w: 1800, h: 600, layer: 'FURN', color: '#34d399', label: '코일장' },
+        { type: 'RECT', x: 200, y: 850, w: 1200, h: 500, layer: 'FURN', color: '#34d399', label: '슬라이딩장' }
+      ];
+      rebuildSnapIndex();
+      fitToScreen();
+    }
+
+    function worldToScreen(wx, wy) {
+      return {
+        x: wx * state.view.zoom + state.view.x,
+        y: wy * state.view.zoom + state.view.y
+      };
+    }
+    function screenToWorld(sx, sy) {
+      return {
+        x: (sx - state.view.x) / state.view.zoom,
+        y: (sy - state.view.y) / state.view.zoom
+      };
+    }
+
+    function fitToScreen() {
+      const container = document.getElementById('canvas-container');
+      const cw = container.clientWidth;
+      const ch = container.clientHeight;
+      let b = state.bounds;
+      if (state.bgImage) {
+        b = { minX: 0, minY: 0, maxX: state.bgImage.width, maxY: state.bgImage.height };
+      }
+      const docW = Math.max(1, b.maxX - b.minX);
+      const docH = Math.max(1, b.maxY - b.minY);
+      const pad = 80;
+      const zoom = Math.min((cw - pad * 2) / docW, (ch - pad * 2) / docH);
+      state.view.zoom = Math.max(0.0001, Math.min(200, zoom));
+      state.view.x = (cw - docW * state.view.zoom) / 2 - b.minX * state.view.zoom;
+      state.view.y = (ch - docH * state.view.zoom) / 2 - b.minY * state.view.zoom;
+      render();
+    }
+
+    // --- 캔버스 렌더링 ---
+    function render() {
+      const dpr = window.devicePixelRatio || 1;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      const viewW = canvas.width / dpr;
+      const viewH = canvas.height / dpr;
+      ctx.clearRect(0, 0, viewW, viewH);
+
+      // 배경 이미지
+      if (state.bgImage) {
+        const p1 = worldToScreen(0, 0);
+        const w = state.bgImage.width * state.view.zoom;
+        const h = state.bgImage.height * state.view.zoom;
+        ctx.drawImage(state.bgImage, p1.x, p1.y, w, h);
+      }
+
+      // CAD 엔티티
+      state.entities.forEach(ent => {
+        ctx.strokeStyle = ent.color || '#94a3b8';
+        ctx.lineWidth = ent.width || 1.5;
+
+        if (ent.type === 'RECT') {
+          const p = worldToScreen(ent.x, ent.y);
+          ctx.strokeRect(p.x, p.y, ent.w * state.view.zoom, ent.h * state.view.zoom);
+          if (ent.label && state.view.zoom * ent.w > 60) {
+            ctx.fillStyle = ent.color;
+            ctx.font = '600 12px ' + getComputedStyle(document.body).fontFamily;
+            ctx.fillText(ent.label, p.x + 8, p.y + 20);
+          }
+        } else if (ent.type === 'LINE') {
+          const p1 = worldToScreen(ent.x1, ent.y1);
+          const p2 = worldToScreen(ent.x2, ent.y2);
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+          if (ent.label && Math.hypot(p2.x - p1.x, p2.y - p1.y) > 40) {
+            ctx.fillStyle = ent.color;
+            ctx.font = '500 11px ' + getComputedStyle(document.body).fontFamily;
+            ctx.fillText(ent.label, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - 6);
+          }
+        } else if (ent.type === 'POLYLINE' && ent.points.length >= 2) {
+          ctx.beginPath();
+          const p0 = worldToScreen(ent.points[0].x, ent.points[0].y);
+          ctx.moveTo(p0.x, p0.y);
+          for (let i = 1; i < ent.points.length; i++) {
+            const pi = worldToScreen(ent.points[i].x, ent.points[i].y);
+            ctx.lineTo(pi.x, pi.y);
+          }
+          if (ent.closed) ctx.closePath();
+          ctx.stroke();
+        } else if (ent.type === 'CIRCLE') {
+          const p = worldToScreen(ent.cx, ent.cy);
+          const r = ent.r * state.view.zoom;
+          if (r > 0.5) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+            ctx.stroke();
+            if (ent.label && r > 15) {
+              ctx.fillStyle = ent.color;
+              ctx.font = '600 11px ' + getComputedStyle(document.body).fontFamily;
+              ctx.fillText(ent.label, p.x - 40, p.y - r - 8);
+            }
+          }
+        } else if (ent.type === 'ARC') {
+          const p = worldToScreen(ent.cx, ent.cy);
+          const r = ent.r * state.view.zoom;
+          if (r > 0.5) {
+            ctx.beginPath();
+            // CAD 각도는 반시계, Canvas는 시계방향이므로 -angle 적용
+            ctx.arc(p.x, p.y, r, -ent.endAngle, -ent.startAngle);
+            ctx.stroke();
+          }
+        } else if (ent.type === 'TEXT' && ent.text) {
+          const p = worldToScreen(ent.x, ent.y);
+          const fs = Math.max(9, Math.min(20, (ent.height || 150) * state.view.zoom));
+          if (fs >= 9) {
+            ctx.fillStyle = ent.color || '#cbd5e1';
+            ctx.font = `500 ${fs}px ` + getComputedStyle(document.body).fontFamily;
+            ctx.fillText(ent.text, p.x, p.y);
+          }
+        }
+      });
+
+      // 완료된 측정값 렌더링
+      state.completedMeasurements.forEach(m => {
+        if (m.type === 'dist') renderPolyline(m.points, '#f59e0b', true, m.text);
+        else if (m.type === 'area') renderPolygon(m.points, '#00e5ff', true, m.text);
+      });
+
+      // 진행 중인 측정
+      const targetPt = getEffectiveCursorWorld();
+      if (state.points.length > 0) {
+        if (state.mode === 'dist' || state.mode === 'calib') {
+          renderPolyline([...state.points, targetPt], state.mode === 'calib' ? '#ffe600' : '#f59e0b', false);
+        } else if (state.mode === 'area') {
+          renderPolygon([...state.points, targetPt], '#00e5ff', false);
+        } else if (state.mode === 'rect' && state.points.length === 1) {
+          const p1 = state.points[0];
+          const p2 = targetPt;
+          renderPolygon([p1, { wx: p2.wx, wy: p1.wy }, p2, { wx: p1.wx, wy: p2.wy }], '#10b981', false);
+        }
+      }
+
+      // 커서 크로스헤어
+      if (state.mode !== 'select') {
+        const sp = worldToScreen(targetPt.wx, targetPt.wy);
+        ctx.strokeStyle = 'rgba(0, 229, 255, 0.5)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(sp.x, 0); ctx.lineTo(sp.x, viewH);
+        ctx.moveTo(0, sp.y); ctx.lineTo(viewW, sp.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // OSNAP 마커 그리기
+      if (state.snapped && state.mode !== 'select') {
+        const sp = worldToScreen(state.snapped.wx, state.snapped.wy);
+        const t = state.snapped.type;
+        ctx.lineWidth = 2.2;
+        if (t === 'end') {
+          ctx.strokeStyle = '#10b981';
+          ctx.strokeRect(sp.x - 6, sp.y - 6, 12, 12);
+        } else if (t === 'mid') {
+          ctx.strokeStyle = '#00e5ff';
+          ctx.beginPath();
+          ctx.moveTo(sp.x, sp.y - 7);
+          ctx.lineTo(sp.x + 7, sp.y + 6);
+          ctx.lineTo(sp.x - 7, sp.y + 6);
+          ctx.closePath();
+          ctx.stroke();
+        } else if (t === 'inter') {
+          ctx.strokeStyle = '#ffe600';
+          ctx.beginPath();
+          ctx.moveTo(sp.x - 6, sp.y - 6); ctx.lineTo(sp.x + 6, sp.y + 6);
+          ctx.moveTo(sp.x + 6, sp.y - 6); ctx.lineTo(sp.x - 6, sp.y + 6);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = '#f43f5e';
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, 6, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // 스냅 툴팁 라벨
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.fillRect(sp.x + 10, sp.y - 22, 48, 18);
+        ctx.fillStyle = '#34d399';
+        ctx.font = '700 11px ' + getComputedStyle(document.body).fontFamily;
+        ctx.fillText(state.snapped.label, sp.x + 14, sp.y - 9);
+      }
+
+      ctx.restore();
+    }
+
+    function getEffectiveCursorWorld() {
+      if (state.snapped) return { wx: state.snapped.wx, wy: state.snapped.wy };
+      if (state.orthoEnabled && state.points.length > 0) {
+        const last = state.points[state.points.length - 1];
+        const dx = Math.abs(state.cursor.wx - last.wx);
+        const dy = Math.abs(state.cursor.wy - last.wy);
+        if (dx >= dy) return { wx: state.cursor.wx, wy: last.wy };
+        return { wx: last.wx, wy: state.cursor.wy };
+      }
+      return { wx: state.cursor.wx, wy: state.cursor.wy };
+    }
+
+    function renderPolyline(pts, color, isDone, label) {
+      if (pts.length < 2) return;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      const first = worldToScreen(pts[0].wx, pts[0].wy);
+      ctx.moveTo(first.x, first.y);
+      for (let i = 1; i < pts.length; i++) {
+        const p = worldToScreen(pts[i].wx, pts[i].wy);
+        ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+
+      pts.forEach(pt => {
+        const sp = worldToScreen(pt.wx, pt.wy);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      if (label && isDone) {
+        const last = worldToScreen(pts[pts.length - 1].wx, pts[pts.length - 1].wy);
+        ctx.fillStyle = '#fff';
+        ctx.font = '700 13px ' + getComputedStyle(document.body).fontFamily;
+        ctx.fillText(label, last.x + 8, last.y - 8);
+      }
+    }
+
+    function renderPolygon(pts, color, isDone, label) {
+      if (pts.length < 2) return;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = 'rgba(0, 229, 255, 0.16)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      const first = worldToScreen(pts[0].wx, pts[0].wy);
+      ctx.moveTo(first.x, first.y);
+      for (let i = 1; i < pts.length; i++) {
+        const p = worldToScreen(pts[i].wx, pts[i].wy);
+        ctx.lineTo(p.x, p.y);
+      }
+      if (pts.length >= 3) {
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.stroke();
+
+      pts.forEach(pt => {
+        const sp = worldToScreen(pt.wx, pt.wy);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      if (label && isDone && pts.length >= 3) {
+        let cx = 0, cy = 0;
+        pts.forEach(p => { cx += p.wx; cy += p.wy; });
+        const center = worldToScreen(cx / pts.length, cy / pts.length);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 14px ' + getComputedStyle(document.body).fontFamily;
+        ctx.textAlign = 'center';
+        ctx.fillText(label, center.x, center.y);
+        ctx.textAlign = 'left';
+      }
+    }
+
+    function calcPolygonArea(pts) {
+      if (pts.length < 3) return 0;
+      let area = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const p1 = pts[i], p2 = pts[(i + 1) % pts.length];
+        area += (p1.wx * state.unitScale) * (p2.wy * state.unitScale) - (p2.wx * state.unitScale) * (p1.wy * state.unitScale);
+      }
+      return Math.abs(area) / 2 / 1000000;
+    }
+
+    function calcPolylineLength(pts, closed = false) {
+      if (pts.length < 2) return 0;
+      let sumMm = 0;
+      for (let i = 1; i < pts.length; i++) {
+        sumMm += Math.hypot(pts[i].wx - pts[i - 1].wx, pts[i].wy - pts[i - 1].wy) * state.unitScale;
+      }
+      if (closed && pts.length >= 3) {
+        const last = pts[pts.length - 1], first = pts[0];
+        sumMm += Math.hypot(first.wx - last.wx, first.wy - last.wy) * state.unitScale;
+      }
+      return sumMm;
+    }
+
+    // --- 포인터 / 멀티터치(핀치 줌) ---
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      state.activePointers.set(e.pointerId, { x: sx, y: sy });
+
+      // 두 손가락 터치 시작 -> 핀치 줌 / 팬 전환
+      if (state.activePointers.size === 2) {
+        state.isDragging = false;
+        const pts = Array.from(state.activePointers.values());
+        state.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        return;
+      }
+
+      state.isPenActive = (e.pointerType === 'pen');
+      document.getElementById('penBadge').textContent = state.isPenActive ? 'S-Pen Active' : 'Touch/Mouse';
+
+      const world = screenToWorld(sx, sy);
+      state.cursor = { sx, sy, wx: world.x, wy: world.y };
+      state.snapped = findSnapPoint(sx, sy);
+
+      if (state.mode === 'select' || e.buttons === 4 || e.altKey) {
+        state.isDragging = true;
+        state.dragStart = { x: sx - state.view.x, y: sy - state.view.y };
+        return;
+      }
+
+      const pt = getEffectiveCursorWorld();
+
+      if (state.mode === 'dist' || state.mode === 'area' || state.mode === 'calib') {
+        state.points.push(pt);
+        updateMeasureBar();
+        if (state.mode === 'calib' && state.points.length === 2) {
+          const p1 = state.points[0], p2 = state.points[1];
+          const rawDist = Math.hypot(p2.wx - p1.wx, p2.wy - p1.wy);
+          openCalibModal(rawDist);
+        }
+      } else if (state.mode === 'rect') {
+        if (state.points.length === 0) {
+          state.points.push(pt);
+          updateMeasureBar();
+        } else {
+          const p1 = state.points[0];
+          const rectPts = [p1, { wx: pt.wx, wy: p1.wy }, pt, { wx: p1.wx, wy: pt.wy }];
+          const areaM2 = calcPolygonArea(rectPts);
+          const lenMm = calcPolylineLength(rectPts, true);
+          updateMetricsUI(areaM2, lenMm);
+          state.completedMeasurements.push({ type: 'area', points: rectPts, value: areaM2, text: `${areaM2.toFixed(2)} m²` });
+          state.points = [];
+          setMode('select');
+        }
+      }
+      render();
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      if (state.activePointers.has(e.pointerId)) {
+        const prev = state.activePointers.get(e.pointerId);
+        state.activePointers.set(e.pointerId, { x: sx, y: sy });
+
+        // 2핑거 핀치 줌 & 팬
+        if (state.activePointers.size === 2) {
+          const pts = Array.from(state.activePointers.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          const cx = (pts[0].x + pts[1].x) / 2;
+          const cy = (pts[0].y + pts[1].y) / 2;
+          if (state.lastPinchDist > 0) {
+            const factor = dist / state.lastPinchDist;
+            const newZoom = Math.max(0.0001, Math.min(200, state.view.zoom * factor));
+            state.view.x = cx - (cx - state.view.x) * (newZoom / state.view.zoom);
+            state.view.y = cy - (cy - state.view.y) * (newZoom / state.view.zoom);
+            state.view.zoom = newZoom;
+          }
+          state.lastPinchDist = dist;
+          render();
+          return;
+        }
+      }
+
+      const world = screenToWorld(sx, sy);
+      state.cursor = { sx, sy, wx: world.x, wy: world.y };
+
+      if (state.isDragging) {
+        state.view.x = sx - state.dragStart.x;
+        state.view.y = sy - state.dragStart.y;
+        render();
+        return;
+      }
+
+      if (state.mode !== 'select') {
+        state.snapped = findSnapPoint(sx, sy);
+        if (e.pointerType === 'pen') showLoupe(sx, sy);
+        else loupe.style.display = 'none';
+
+        if (state.points.length > 0) {
+          const pt = getEffectiveCursorWorld();
+          if (state.mode === 'dist') {
+            updateMetricsUI(0, calcPolylineLength([...state.points, pt], false));
+          } else if (state.mode === 'area' && state.points.length >= 2) {
+            const preview = [...state.points, pt];
+            updateMetricsUI(calcPolygonArea(preview), calcPolylineLength(preview, true));
+          } else if (state.mode === 'rect' && state.points.length === 1) {
+            const p1 = state.points[0];
+            const rectPts = [p1, { wx: pt.wx, wy: p1.wy }, pt, { wx: p1.wx, wy: pt.wy }];
+            updateMetricsUI(calcPolygonArea(rectPts), calcPolylineLength(rectPts, true));
+          }
+        }
+        render();
+      }
+    });
+
+    function clearPointer(e) {
+      state.activePointers.delete(e.pointerId);
+      if (state.activePointers.size < 2) state.lastPinchDist = 0;
+      state.isDragging = false;
+      loupe.style.display = 'none';
+    }
+    canvas.addEventListener('pointerup', clearPointer);
+    canvas.addEventListener('pointercancel', clearPointer);
+
+    function finishActiveMeasurement() {
+      if (state.mode === 'dist' && state.points.length >= 2) {
+        const lenMm = calcPolylineLength(state.points, false);
+        updateMetricsUI(0, lenMm);
+        state.completedMeasurements.push({ type: 'dist', points: [...state.points], value: lenMm / 1000, text: `${(lenMm / 1000).toFixed(2)} m` });
+      } else if (state.mode === 'area' && state.points.length >= 3) {
+        const areaM2 = calcPolygonArea(state.points);
+        const lenMm = calcPolylineLength(state.points, true);
+        updateMetricsUI(areaM2, lenMm);
+        state.completedMeasurements.push({ type: 'area', points: [...state.points], value: areaM2, text: `${areaM2.toFixed(2)} m²` });
+      }
+      state.points = [];
+      setMode('select');
+      render();
+    }
+
+    canvas.addEventListener('dblclick', finishActiveMeasurement);
+    document.getElementById('btnFinishMeasure').addEventListener('click', finishActiveMeasurement);
+    document.getElementById('btnUndoPt').addEventListener('click', () => {
+      state.points.pop();
+      updateMeasureBar();
+      render();
+    });
+    document.getElementById('btnCancelMeasure').addEventListener('click', () => {
+      state.points = [];
+      setMode('select');
+    });
+
+    function updateMeasureBar() {
+      const bar = document.getElementById('measure-action-bar');
+      if (state.mode === 'select') {
+        bar.style.display = 'none';
+        return;
+      }
+      bar.style.display = 'flex';
+      const hint = document.getElementById('measureHint');
+      if (state.mode === 'calib') hint.textContent = `기준선 (${state.points.length}/2점)`;
+      else if (state.mode === 'dist') hint.textContent = `길이 (${state.points.length}점)`;
+      else if (state.mode === 'area') hint.textContent = `면적 (${state.points.length}점)`;
+      else if (state.mode === 'rect') hint.textContent = `대각선 (${state.points.length}/2점)`;
+    }
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      const newZoom = Math.max(0.0001, Math.min(200, state.view.zoom * factor));
+      state.view.x = mx - (mx - state.view.x) * (newZoom / state.view.zoom);
+      state.view.y = my - (my - state.view.y) * (newZoom / state.view.zoom);
+      state.view.zoom = newZoom;
+      render();
+    }, { passive: false });
+
+    function showLoupe(sx, sy) {
+      loupe.style.display = 'block';
+      loupe.style.left = Math.max(10, sx + 30) + 'px';
+      loupe.style.top = Math.max(10, sy - 155) + 'px';
+      const lSize = 130;
+      loupeCtx.clearRect(0, 0, lSize, lSize);
+      loupeCtx.save();
+      loupeCtx.translate(lSize / 2, lSize / 2);
+      loupeCtx.scale(2.5, 2.5);
+      loupeCtx.translate(-sx, -sy);
+      loupeCtx.drawImage(canvas, 0, 0, canvas.width / (window.devicePixelRatio || 1), canvas.height / (window.devicePixelRatio || 1));
+      loupeCtx.restore();
+    }
+
+    // --- 견적 UI ---
+    let currentMeasuredAreaM2 = 0, currentMeasuredLenM = 0;
+    function updateMetricsUI(areaM2, lenMm) {
+      currentMeasuredAreaM2 = areaM2;
+      currentMeasuredLenM = lenMm / 1000;
+      document.getElementById('dispArea').textContent = areaM2.toFixed(2) + ' m²';
+      document.getElementById('dispAreaPy').textContent = '약 ' + (areaM2 * 0.3025).toFixed(1) + ' 평';
+      document.getElementById('dispLength').textContent = (lenMm / 1000).toFixed(2) + ' m';
+      document.getElementById('dispLengthMm').textContent = Math.round(lenMm).toLocaleString() + ' mm';
+    }
+
+    function renderQuoteTable() {
+      const tbody = document.getElementById('quoteTableBody');
+      tbody.innerHTML = '';
+      let subtotal = 0;
+      quoteItems.forEach((item, index) => {
+        const itemSum = item.qty * item.price;
+        subtotal += itemSum;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>
+            <div style="font-weight:600; color:var(--text-main);">${item.name}</div>
+            <div style="font-size:11px; color:var(--text-muted);">${item.desc}</div>
+          </td>
+          <td style="text-align:right;">
+            <input type="number" class="qty-input" data-idx="${index}" value="${item.qty}" step="0.1" />
+            <span style="font-size:11px; color:var(--text-muted);">${item.unit}</span>
+          </td>
+          <td class="amount">${Math.round(itemSum).toLocaleString()}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+      const vat = Math.round(subtotal * 0.1);
+      document.getElementById('subtotalVal').textContent = Math.round(subtotal).toLocaleString() + ' 원';
+      document.getElementById('vatVal').textContent = vat.toLocaleString() + ' 원';
+      document.getElementById('totalVal').textContent = (subtotal + vat).toLocaleString() + ' 원';
+      localStorage.setItem('galaxy_cad_quote_items', JSON.stringify(quoteItems));
+    }
+
+    document.getElementById('quoteTableBody').addEventListener('input', (e) => {
+      if (e.target.classList.contains('qty-input')) {
+        const idx = parseInt(e.target.dataset.idx);
+        quoteItems[idx].qty = parseFloat(e.target.value) || 0;
+        renderQuoteTable();
+      }
+    });
+
+    document.getElementById('btnApplyArea').addEventListener('click', () => {
+      if (currentMeasuredAreaM2 <= 0) return showToast('먼저 면적을 측정해 주세요!', true);
+      const target = quoteItems.find(i => i.unit === 'm²');
+      if (target) {
+        target.qty = parseFloat(currentMeasuredAreaM2.toFixed(1));
+        renderQuoteTable();
+        showToast(`[${target.name}]에 ${target.qty} m² 반영 완료`);
+      }
+    });
+
+    document.getElementById('btnApplyLen').addEventListener('click', () => {
+      if (currentMeasuredLenM <= 0) return showToast('먼저 길이를 측정해 주세요!', true);
+      const target = quoteItems.find(i => i.unit === 'm');
+      if (target) {
+        target.qty = parseFloat(currentMeasuredLenM.toFixed(1));
+        renderQuoteTable();
+        showToast(`[${target.name}]에 ${target.qty} m 반영 완료`);
+      }
+    });
+
+    let resetPending = false;
+    document.getElementById('btnResetQuote').addEventListener('click', (e) => {
+      if (!resetPending) {
+        resetPending = true;
+        e.target.textContent = '정말 리셋? (다시 탭)';
+        e.target.style.color = '#f43f5e';
+        setTimeout(() => { resetPending = false; e.target.textContent = '기본값 리셋'; e.target.style.color = 'var(--text-muted)'; }, 3000);
+      } else {
+        resetPending = false;
+        e.target.textContent = '기본값 리셋';
+        e.target.style.color = 'var(--text-muted)';
+        quoteItems = JSON.parse(JSON.stringify(defaultQuoteItems));
+        renderQuoteTable();
+        showToast('견적 항목이 초기화되었습니다.');
+      }
+    });
+
+    // --- 스케일 보정 ---
+    let pendingRawDist = 0;
+    function openCalibModal(rawDist) {
+      pendingRawDist = rawDist;
+      document.getElementById('measuredPxInput').value = rawDist.toFixed(2) + ' 도면단위';
+      document.getElementById('realMmInput').value = '';
+      document.getElementById('calibModal').style.display = 'flex';
+      setTimeout(() => document.getElementById('realMmInput').focus(), 50);
+    }
+
+    document.getElementById('btnCancelCalib').addEventListener('click', () => {
+      document.getElementById('calibModal').style.display = 'none';
+      state.points = [];
+      setMode('select');
+    });
+
+    document.getElementById('btnConfirmCalib').addEventListener('click', () => {
+      const realMm = parseFloat(document.getElementById('realMmInput').value);
+      if (!realMm || realMm <= 0) return showToast('올바른 실제 거리(mm)를 입력해 주세요.', true);
+      state.unitScale = realMm / pendingRawDist;
+      document.getElementById('scaleRatioDisplay').textContent = `1 : ${state.unitScale.toFixed(3)} mm`;
+      document.getElementById('calibModal').style.display = 'none';
+      state.points = [];
+      setMode('select');
+      showToast(`스케일 보정 완료 (1단위 = ${state.unitScale.toFixed(2)} mm)`);
+    });
+
+    // --- 툴바 컨트롤 ---
+    function setMode(mode) {
+      state.mode = mode;
+      state.points = [];
+      state.snapped = null;
+      document.querySelectorAll('.tool-btn[data-mode]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.mode === mode);
+      });
+      updateMeasureBar();
+      render();
+    }
+
+    document.querySelectorAll('.tool-btn[data-mode]').forEach(btn => {
+      btn.addEventListener('click', () => setMode(btn.dataset.mode));
+    });
+
+    document.getElementById('btnToggleSnap').addEventListener('click', (e) => {
+      state.osnapEnabled = !state.osnapEnabled;
+      const btn = e.currentTarget;
+      btn.classList.toggle('snap-on', state.osnapEnabled);
+      btn.lastChild.textContent = state.osnapEnabled ? '스냅 ON' : '스냅 OFF';
+      if (!state.osnapEnabled) state.snapped = null;
+      showToast(state.osnapEnabled ? '객체 스냅(OSNAP) 켜짐' : '객체 스냅 꺼짐');
+      render();
+    });
+
+    document.getElementById('btnToggleOrtho').addEventListener('click', (e) => {
+      state.orthoEnabled = !state.orthoEnabled;
+      const btn = e.currentTarget;
+      btn.classList.toggle('ortho-on', state.orthoEnabled);
+      btn.lastChild.textContent = state.orthoEnabled ? '직교 ON' : '직교 OFF';
+      showToast(state.orthoEnabled ? '직교(수평/수직) 모드 켜짐' : '직교 모드 꺼짐');
+      render();
+    });
+
+    document.getElementById('btnFit').addEventListener('click', fitToScreen);
+    document.getElementById('btnClear').addEventListener('click', () => {
+      state.completedMeasurements = [];
+      state.points = [];
+      updateMetricsUI(0, 0);
+      render();
+    });
+    document.getElementById('btnToggleSidebar').addEventListener('click', () => {
+      document.getElementById('sidebar').classList.toggle('collapsed');
+      setTimeout(resizeCanvas, 260);
+    });
+
+    // --- DWG / DXF / 이미지 파일 열기 ---
+    document.getElementById('btnOpenFile').addEventListener('click', () => {
+      document.getElementById('filePicker').click();
+    });
+    document.getElementById('btnOpenImg').addEventListener('click', () => {
+      document.getElementById('imgPicker').click();
+    });
+
+    async function handleSelectedFile(file) {
+      if (!file) return;
+      let ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+      state.docName = file.name;
+      document.getElementById('docNameDisplay').textContent = file.name;
+      state.completedMeasurements = [];
+      state.points = [];
+
+      // 확장자가 없거나 불명확한 경우 파일 헤더(AC10 = DWG)로 판별
+      if (!['dwg', 'dxf', 'png', 'jpg', 'jpeg', 'webp', 'svg'].includes(ext)) {
+        const headBuf = await file.slice(0, 16).arrayBuffer();
+        const headStr = new TextDecoder().decode(headBuf);
+        if (headStr.startsWith('AC10')) ext = 'dwg';
+        else if (headStr.includes('SECTION') || headStr.trimStart().startsWith('0')) ext = 'dxf';
+        else if (file.type && file.type.startsWith('image/')) ext = 'png';
+      }
+
+      if (ext === 'dwg') {
+        let step = '파일 읽기';
+        try {
+          showToast('DWG 도면 해석 중... (잠시만 기다려 주세요)', false, true);
+          const buf = await file.arrayBuffer();
+          step = 'WASM 엔진 초기화';
+          const libredwg = await getLibreDwg();
+          step = 'DWG 바이너리 파싱';
+          const dwg = libredwg.dwg_read_data(buf, Dwg_File_Type.DWG);
+          step = '도면 객체 변환';
+          const db = libredwg.convert(dwg);
+          libredwg.dwg_free(dwg);
+
+          step = '엔티티 추출';
+          const imported = convertDwgDbToEntities(db);
+          if (imported.length > 0) {
+            state.bgImage = null;
+            state.entities = imported;
+            state.unitScale = 1.0;
+            document.getElementById('scaleRatioDisplay').textContent = '1:1 (도면단위)';
+            rebuildSnapIndex();
+            fitToScreen();
+            showToast(`DWG 로드 완료 (${imported.length.toLocaleString()}개 요소)`);
+          } else {
+            showToast('DWG에서 렌더링 가능한 도면 요소를 찾지 못했습니다.', true);
+          }
+        } catch (err) {
+          console.error(err);
+          const area = document.getElementById('quoteSummaryText');
+          area.value = `[DWG 열기 오류]\n파일: ${file.name} (${(file.size/1024).toFixed(1)} KB)\n단계: ${step}\n오류: ${err?.message || String(err)}`;
+          document.querySelector('#quoteModal h3').textContent = '⚠️ DWG 파일 열기 오류';
+          document.getElementById('quoteModal').style.display = 'flex';
+          document.getElementById('toast').style.display = 'none';
+        }
+      } else if (ext === 'dxf') {
+        const text = await file.text();
+        parseDxfContent(text);
+        if (state.entities.length === 0) {
+          try {
+            showToast('DXF 정밀 해석 중...', false, true);
+            const libredwg = await getLibreDwg();
+            const dwg = libredwg.dwg_read_data(text, Dwg_File_Type.DXF);
+            const db = libredwg.convert(dwg);
+            libredwg.dwg_free(dwg);
+            const imported = convertDwgDbToEntities(db);
+            if (imported.length > 0) {
+              state.entities = imported;
+              showToast(`DXF 로드 완료 (${imported.length.toLocaleString()}개 요소)`);
+            }
+          } catch (e2) { console.error(e2); }
+        }
+        state.bgImage = null;
+        state.unitScale = 1.0;
+        rebuildSnapIndex();
+        fitToScreen();
+      } else if (['png', 'jpg', 'jpeg', 'webp', 'svg'].includes(ext) || (file.type && file.type.startsWith('image/'))) {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            state.bgImage = img;
+            state.entities = [];
+            state.unitScale = 5.0;
+            document.getElementById('scaleRatioDisplay').textContent = '미보정 (스케일 필요)';
+            rebuildSnapIndex();
+            fitToScreen();
+            showToast('도면 이미지 로드 완료! 상단 "스케일"로 기준 길이를 맞춰 주세요.');
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      } else {
+        showToast('지원하지 않는 파일 형식입니다. (.dwg, .dxf, 이미지)', true);
+      }
+    }
+
+    document.getElementById('filePicker').addEventListener('change', async (e) => {
+      await handleSelectedFile(e.target.files?.[0]);
+      e.target.value = '';
+    });
+    document.getElementById('imgPicker').addEventListener('change', async (e) => {
+      await handleSelectedFile(e.target.files?.[0]);
+      e.target.value = '';
+    });
+
+    // LibreDwg DwgDatabase -> 내부 엔티티 변환 (BLOCK/INSERT 재귀 포함)
+    function convertDwgDbToEntities(db) {
+      const out = [];
+      const blockMap = new Map();
+      if (db?.tables?.BLOCK_RECORD?.entries) {
+        db.tables.BLOCK_RECORD.entries.forEach(b => {
+          if (b && b.name && Array.isArray(b.entities)) {
+            blockMap.set(b.name, b.entities);
+          }
+        });
+      }
+
+      const layerColors = ['#60a5fa', '#38bdf8', '#34d399', '#fbbf24', '#a78bfa', '#94a3b8'];
+      function hashColor(str) {
+        if (!str) return '#60a5fa';
+        let h = 0;
+        for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+        return layerColors[Math.abs(h) % layerColors.length];
+      }
+
+      function transformPt(pt, m) {
+        if (!m) return { x: pt.x, y: -pt.y };
+        const sx = pt.x * m.sx, sy = pt.y * m.sy;
+        const cos = Math.cos(m.rot), sin = Math.sin(m.rot);
+        const rx = sx * cos - sy * sin + m.tx;
+        const ry = sx * sin + sy * cos + m.ty;
+        return { x: rx, y: -ry };
+      }
+
+      function walk(entities, m, depth) {
+        if (!Array.isArray(entities) || depth > 4) return;
+        for (const ent of entities) {
+          if (!ent || !ent.type) continue;
+          const color = hashColor(ent.layer);
+
+          if (ent.type === 'LINE' && ent.startPoint && ent.endPoint) {
+            const p1 = transformPt(ent.startPoint, m);
+            const p2 = transformPt(ent.endPoint, m);
+            out.push({ type: 'LINE', x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, color });
+          } else if ((ent.type === 'LWPOLYLINE' || ent.type === 'POLYLINE') && Array.isArray(ent.vertices) && ent.vertices.length >= 2) {
+            const pts = ent.vertices.map(v => transformPt(v, m));
+            const closed = Boolean((ent.flag || 0) & 1) || Boolean(ent.closed);
+            out.push({ type: 'POLYLINE', points: pts, closed, color });
+          } else if (ent.type === 'CIRCLE' && ent.center) {
+            const c = transformPt(ent.center, m);
+            const r = ent.radius * (m ? Math.abs(m.sx) : 1);
+            out.push({ type: 'CIRCLE', cx: c.x, cy: c.y, r, color });
+          } else if (ent.type === 'ARC' && ent.center) {
+            const c = transformPt(ent.center, m);
+            const r = ent.radius * (m ? Math.abs(m.sx) : 1);
+            const rot = m ? m.rot : 0;
+            out.push({ type: 'ARC', cx: c.x, cy: c.y, r, startAngle: (ent.startAngle || 0) + rot, endAngle: (ent.endAngle || 0) + rot, color });
+          } else if ((ent.type === 'TEXT' || ent.type === 'MTEXT') && (ent.startPoint || ent.insertionPoint)) {
+            const p = transformPt(ent.startPoint || ent.insertionPoint, m);
+            const rawTxt = (ent.text || ent.contents || '').replace(/\\[A-Za-z][^;]*;|[{}]/g, '').trim();
+            if (rawTxt) {
+              out.push({ type: 'TEXT', x: p.x, y: p.y, text: rawTxt, height: ent.textHeight || 150, color: '#cbd5e1' });
+            }
+          } else if (ent.type === 'SOLID' && ent.corner1 && ent.corner2 && ent.corner3) {
+            const pts = [ent.corner1, ent.corner2, ent.corner4 || ent.corner3, ent.corner3].map(v => transformPt(v, m));
+            out.push({ type: 'POLYLINE', points: pts, closed: true, color });
+          } else if (ent.type === 'INSERT' && ent.name && blockMap.has(ent.name)) {
+            const ins = ent.insertionPoint || { x: 0, y: 0 };
+            const subM = {
+              tx: (m ? m.tx : 0) + ins.x * (m ? m.sx : 1),
+              ty: (m ? m.ty : 0) + ins.y * (m ? m.sy : 1),
+              sx: (m ? m.sx : 1) * (ent.xScale || 1),
+              sy: (m ? m.sy : 1) * (ent.yScale || 1),
+              rot: (m ? m.rot : 0) + (ent.rotation || 0)
+            };
+            walk(blockMap.get(ent.name), subM, depth + 1);
+          }
+        }
+      }
+
+      walk(db?.entities, null, 0);
+      return out;
+    }
+
+    function parseDxfContent(text) {
+      const lines = text.split(/\r?\n/);
+      const entities = [];
+      let i = 0, inEntities = false;
+      while (i < lines.length) {
+        const code = lines[i]?.trim(), val = lines[i + 1]?.trim();
+        i += 2;
+        if (code === '2' && val === 'ENTITIES') inEntities = true;
+        if (code === '0' && val === 'ENDSEC') inEntities = false;
+        if (inEntities && code === '0') {
+          if (val === 'LINE') {
+            let x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+            while (i < lines.length && lines[i]?.trim() !== '0') {
+              const c = lines[i]?.trim(), v = parseFloat(lines[i + 1]?.trim());
+              if (c === '10') x1 = v; if (c === '20') y1 = v;
+              if (c === '11') x2 = v; if (c === '21') y2 = v;
+              i += 2;
+            }
+            entities.push({ type: 'LINE', x1, y1: -y1, x2, y2: -y2, color: '#38bdf8' });
+          } else if (val === 'LWPOLYLINE') {
+            const pts = []; let closed = false; let cx = null;
+            while (i < lines.length && lines[i]?.trim() !== '0') {
+              const c = lines[i]?.trim(), v = lines[i + 1]?.trim();
+              if (c === '70') closed = Boolean(parseInt(v) & 1);
+              if (c === '10') cx = parseFloat(v);
+              if (c === '20' && cx !== null) { pts.push({ x: cx, y: -parseFloat(v) }); cx = null; }
+              i += 2;
+            }
+            if (pts.length >= 2) entities.push({ type: 'POLYLINE', points: pts, closed, color: '#60a5fa' });
+          } else if (val === 'CIRCLE') {
+            let cx = 0, cy = 0, r = 0;
+            while (i < lines.length && lines[i]?.trim() !== '0') {
+              const c = lines[i]?.trim(), v = parseFloat(lines[i + 1]?.trim());
+              if (c === '10') cx = v; if (c === '20') cy = v; if (c === '40') r = v;
+              i += 2;
+            }
+            entities.push({ type: 'CIRCLE', cx, cy: -cy, r, color: '#f43f5e' });
+          }
+        }
+      }
+      if (entities.length > 0) {
+        state.entities = entities;
+        showToast(`DXF 로드 완료 (${entities.length}개 요소)`);
+      } else {
+        showToast('DXF에서 도면 요소를 찾지 못했습니다.', true);
+      }
+    }
+
+    // --- 내보내기 & 인쇄 ---
+    document.getElementById('btnCopyQuote').addEventListener('click', () => {
+      let txt = `[MTS 현장 견적 요약서 - ${state.docName}]\n`;
+      txt += `측정 면적: ${document.getElementById('dispArea').textContent} (${document.getElementById('dispAreaPy').textContent})\n`;
+      txt += `측정 둘레: ${document.getElementById('dispLength').textContent}\n\n--- 공종별 내역 ---\n`;
+      quoteItems.forEach(item => {
+        txt += `• ${item.name} (${item.desc}): ${item.qty} ${item.unit} × ${item.price.toLocaleString()}원 = ${(item.qty * item.price).toLocaleString()}원\n`;
+      });
+      txt += `\n공급가액: ${document.getElementById('subtotalVal').textContent}\n`;
+      txt += `부가세: ${document.getElementById('vatVal').textContent}\n`;
+      txt += `견적합계: ${document.getElementById('totalVal').textContent}\n`;
+      const area = document.getElementById('quoteSummaryText');
+      area.value = txt;
+      document.getElementById('quoteModal').style.display = 'flex';
+      area.focus(); area.select();
+    });
+    document.getElementById('btnCloseQuoteModal').addEventListener('click', () => {
+      document.getElementById('quoteModal').style.display = 'none';
+    });
+    document.getElementById('btnPrint').addEventListener('click', () => window.print());
+
+    resizeCanvas();
+    loadMrPreset();
+    renderQuoteTable();
+  </script>
+</body>
+</html>
