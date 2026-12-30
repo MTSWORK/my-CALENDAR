@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mts-cad-v1';
+const CACHE_NAME = 'mts-cad-v2';
 self.addEventListener('install', (e) => {
   self.skipWaiting();
 });

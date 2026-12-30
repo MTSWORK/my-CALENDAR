@@ -460,6 +460,37 @@
       cursor: pointer; backdrop-filter: blur(12px); z-index: 20;
     }
 
+    /* 마지막 도면 복구 안내 배너 */
+    #recovery-banner {
+      position: absolute;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px 8px 14px;
+      background: rgba(18, 21, 30, 0.94);
+      border: 1px solid rgba(0, 229, 255, 0.55);
+      border-radius: 12px;
+      z-index: 24;
+      box-shadow: 0 6px 22px rgba(0,0,0,0.5);
+      backdrop-filter: blur(12px);
+      max-width: calc(100% - 28px);
+    }
+    #recovery-banner .recovery-text { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 0; }
+    #recovery-banner .recovery-text strong { color: var(--accent-cyan); font-size: 12.5px; white-space: nowrap; }
+    #recovery-banner .recovery-text span {
+      color: var(--text-muted); font-family: var(--font-mono); font-size: 11px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw;
+    }
+    #recovery-banner button {
+      padding: 7px 12px; border-radius: 8px; font-size: 12px; font-weight: 700;
+      cursor: pointer; border: none; white-space: nowrap;
+    }
+    #btnRecoveryRestore { background: var(--accent-cyan); color: #062a33; }
+    #btnRecoveryDismiss { background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border); }
+
     .modal-overlay {
       position: fixed; inset: 0;
       background: rgba(0,0,0,0.68);
@@ -510,6 +541,8 @@
         <span class="hud-chip">
           스케일: <strong id="scaleRatioDisplay">1:1 (mm)</strong>
         </span>
+        <span class="hud-chip" id="snapIndexChip">⚡ 스냅 인덱스 준비중</span>
+        <span class="hud-chip" id="autosaveChip">💾 자동저장 대기</span>
       </div>
 
       <!-- 측정 중 완료/취소 플로팅 바 -->
@@ -518,6 +551,16 @@
         <button class="action-pill pill-undo" id="btnUndoPt">↩ 이전점</button>
         <button class="action-pill pill-done" id="btnFinishMeasure">✓ 측정 완료</button>
         <button class="action-pill pill-cancel" id="btnCancelMeasure">✕ 취소</button>
+      </div>
+
+      <!-- 마지막 도면 복구 안내 배너 (IndexedDB) -->
+      <div id="recovery-banner">
+        <div class="recovery-text">
+          <strong>💾 마지막 도면 복구 가능</strong>
+          <span id="recoveryMeta">저장된 도면 정보</span>
+        </div>
+        <button id="btnRecoveryRestore">복구</button>
+        <button id="btnRecoveryDismiss">새로 시작</button>
       </div>
 
       <button class="sidebar-toggle-btn" id="btnToggleSidebar" title="견적/치수 패널 열기/닫기">
@@ -767,7 +810,8 @@
       snapped: null, // { wx, wy, type, label }
       bgImage: null,
       entities: [],
-      snapSegments: [], // { x1, y1, x2, y2 }
+      source: null, // 현재 도면 원본 정보 { kind:'preset'|'dwg'|'dxf'|'image', fileName, binary/text/dataUrl }
+      snapSegments: [], // { x1, y1, x2, y2, bx0, by0, bx1, by1 }
       snapPoints: [],   // { x, y, type, label }
       bounds: { minX: 0, minY: 0, maxX: 10800, maxY: 8600 }
     };
@@ -787,7 +831,99 @@
     }
     window.addEventListener('resize', resizeCanvas);
 
-    // --- 스냅 인덱스 구축 (도면 로드 시 1회 실행으로 초고속 스냅) ---
+    // --- 공간 인덱스 기반 고속 OSNAP 스냅 (자체 순수 구현: 2D 균일 그리드 해시) ---
+    // 도면 로드 시 선분/스냅 포인트를 셀(cell)에 색인하고, 포인터가 움직일 때는
+    // 전체 목록이 아니라 커서 주변 셀만 조회해 끝점·중간점·중심·사분점·교차점을 찾는다.
+    // 외부 라이브러리나 CDN이 필요 없어 오프라인 PWA에서도 그대로 동작한다.
+    const SNAP_GRID_MAX_DIM = 256;          // 한 축 최대 분할 수 (셀 수 상한 = 65,536)
+    const SNAP_GRID_MAX_CELLS_PER_SEG = 36; // 선분이 걸치는 셀이 이보다 많으면 '긴 선분' 목록으로 분리
+
+    const snapIndex = {
+      built: false,
+      originX: 0, originY: 0,
+      cellSize: 1, inv: 1,
+      cols: 1, rows: 1,
+      points: [],
+      segs: [],
+      pointCells: new Map(),
+      segCells: new Map(),
+      largeSegs: [],
+      seenPoints: null,
+      seenSegs: null,
+      stamp: 0,
+      stats: { points: 0, segs: 0, cells: 0, large: 0, lastCandidates: 0, lastNearSegs: 0, lastCells: 0, lastMs: 0 }
+    };
+
+    function buildSpatialIndex(segs, pts, minX, minY, maxX, maxY) {
+      const spanX = Math.max(1e-6, maxX - minX);
+      const spanY = Math.max(1e-6, maxY - minY);
+      const span = Math.max(spanX, spanY);
+      const count = Math.max(segs.length, pts.length, 1);
+      const dim = Math.max(8, Math.min(SNAP_GRID_MAX_DIM, Math.ceil(Math.sqrt(count * 2))));
+      const cellSize = span / dim;
+      const inv = 1 / cellSize;
+      const cols = Math.max(1, Math.ceil(spanX * inv) + 1);
+      const rows = Math.max(1, Math.ceil(spanY * inv) + 1);
+
+      snapIndex.built = true;
+      snapIndex.originX = minX;
+      snapIndex.originY = minY;
+      snapIndex.cellSize = cellSize;
+      snapIndex.inv = inv;
+      snapIndex.cols = cols;
+      snapIndex.rows = rows;
+      snapIndex.points = pts;
+      snapIndex.segs = segs;
+      snapIndex.pointCells = new Map();
+      snapIndex.segCells = new Map();
+      snapIndex.largeSegs = [];
+      snapIndex.seenPoints = new Uint32Array(pts.length);
+      snapIndex.seenSegs = new Uint32Array(segs.length);
+      snapIndex.stamp = 0;
+
+      // 1) 스냅 포인트(끝점·중간점·중심·사분점)는 속한 셀 하나에 넣는다.
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const cx = Math.max(0, Math.min(cols - 1, Math.floor((p.x - minX) * inv)));
+        const cy = Math.max(0, Math.min(rows - 1, Math.floor((p.y - minY) * inv)));
+        const key = cy * cols + cx;
+        let bucket = snapIndex.pointCells.get(key);
+        if (!bucket) { bucket = []; snapIndex.pointCells.set(key, bucket); }
+        bucket.push(i);
+      }
+
+      // 2) 선분은 바운딩 박스가 걸치는 셀들에 넣는다. 너무 긴 선분은 따로 모아 항상 검사한다.
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        const cx0 = Math.max(0, Math.min(cols - 1, Math.floor((s.bx0 - minX) * inv)));
+        const cx1 = Math.max(0, Math.min(cols - 1, Math.floor((s.bx1 - minX) * inv)));
+        const cy0 = Math.max(0, Math.min(rows - 1, Math.floor((s.by0 - minY) * inv)));
+        const cy1 = Math.max(0, Math.min(rows - 1, Math.floor((s.by1 - minY) * inv)));
+        if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > SNAP_GRID_MAX_CELLS_PER_SEG) {
+          snapIndex.largeSegs.push(i);
+          continue;
+        }
+        for (let cy = cy0; cy <= cy1; cy++) {
+          for (let cx = cx0; cx <= cx1; cx++) {
+            const key = cy * cols + cx;
+            let bucket = snapIndex.segCells.get(key);
+            if (!bucket) { bucket = []; snapIndex.segCells.set(key, bucket); }
+            bucket.push(i);
+          }
+        }
+      }
+
+      snapIndex.stats.points = pts.length;
+      snapIndex.stats.segs = segs.length;
+      snapIndex.stats.cells = cols * rows;
+      snapIndex.stats.large = snapIndex.largeSegs.length;
+      snapIndex.stats.lastCandidates = 0;
+      snapIndex.stats.lastNearSegs = 0;
+      snapIndex.stats.lastCells = 0;
+      snapIndex.stats.lastMs = 0;
+    }
+
+    // 도면 엔티티에서 스냅 후보(선분/포인트)를 모으고 공간 인덱스를 다시 구축한다.
     function rebuildSnapIndex() {
       const segs = [];
       const pts = [];
@@ -802,9 +938,14 @@
       }
 
       function addSeg(x1, y1, x2, y2) {
+        if (!isFinite(x1) || !isFinite(y1) || !isFinite(x2) || !isFinite(y2)) return;
         expandBounds(x1, y1);
         expandBounds(x2, y2);
-        segs.push({ x1, y1, x2, y2 });
+        segs.push({
+          x1, y1, x2, y2,
+          bx0: Math.min(x1, x2), by0: Math.min(y1, y2),
+          bx1: Math.max(x1, x2), by1: Math.max(y1, y2)
+        });
         pts.push({ x: x1, y: y1, type: 'end', label: '끝점' });
         pts.push({ x: x2, y: y2, type: 'end', label: '끝점' });
         pts.push({ x: (x1 + x2) / 2, y: (y1 + y2) / 2, type: 'mid', label: '중간점' });
@@ -852,6 +993,63 @@
       state.snapSegments = segs;
       state.snapPoints = pts;
       state.bounds = { minX, minY, maxX, maxY };
+      buildSpatialIndex(segs, pts, minX, minY, maxX, maxY);
+      updateSnapChip(true);
+    }
+
+    // 커서 주변 셀만 조회해 후보 포인트/선분 인덱스를 모은다 (같은 후보는 stamp로 한 번만).
+    function querySnapIndex(cursorW, threshWorld) {
+      const idx = snapIndex;
+      const cols = idx.cols, rows = idx.rows, inv = idx.inv;
+      const cx0 = Math.max(0, Math.min(cols - 1, Math.floor((cursorW.x - threshWorld - idx.originX) * inv)));
+      const cx1 = Math.max(0, Math.min(cols - 1, Math.floor((cursorW.x + threshWorld - idx.originX) * inv)));
+      const cy0 = Math.max(0, Math.min(rows - 1, Math.floor((cursorW.y - threshWorld - idx.originY) * inv)));
+      const cy1 = Math.max(0, Math.min(rows - 1, Math.floor((cursorW.y + threshWorld - idx.originY) * inv)));
+
+      let stamp = idx.stamp + 1;
+      if (stamp >= 0xfffffff0) { idx.seenPoints.fill(0); idx.seenSegs.fill(0); stamp = 1; }
+      idx.stamp = stamp;
+
+      const candPoints = [];
+      const candSegs = [];
+      let visited = 0;
+      for (let cy = cy0; cy <= cy1; cy++) {
+        const rowBase = cy * cols;
+        for (let cx = cx0; cx <= cx1; cx++) {
+          visited++;
+          const key = rowBase + cx;
+          const pb = idx.pointCells.get(key);
+          if (pb) {
+            for (let k = 0; k < pb.length; k++) {
+              const pi = pb[k];
+              if (idx.seenPoints[pi] !== stamp) { idx.seenPoints[pi] = stamp; candPoints.push(pi); }
+            }
+          }
+          const sb = idx.segCells.get(key);
+          if (sb) {
+            for (let k = 0; k < sb.length; k++) {
+              const si = sb[k];
+              if (idx.seenSegs[si] !== stamp) { idx.seenSegs[si] = stamp; candSegs.push(si); }
+            }
+          }
+        }
+      }
+      if (idx.largeSegs.length) {
+        for (let k = 0; k < idx.largeSegs.length; k++) {
+          const si = idx.largeSegs[k];
+          if (idx.seenSegs[si] !== stamp) { idx.seenSegs[si] = stamp; candSegs.push(si); }
+        }
+      }
+      return { candPoints, candSegs, visited };
+    }
+
+    function pointToSegmentDist(px, py, s) {
+      const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+      const len2 = dx * dx + dy * dy;
+      if (len2 < 1e-12) return Math.hypot(px - s.x1, py - s.y1);
+      let t = ((px - s.x1) * dx + (py - s.y1) * dy) / len2;
+      if (t < 0) t = 0; else if (t > 1) t = 1;
+      return Math.hypot(px - (s.x1 + t * dx), py - (s.y1 + t * dy));
     }
 
     // 두 선분 교차점 계산
@@ -872,19 +1070,37 @@
       return null;
     }
 
-    // 현재 커서 위치에서 최적 OSNAP 점 찾기
+    let lastSnapChipAt = 0;
+    function updateSnapChip(force) {
+      const el = document.getElementById('snapIndexChip');
+      if (!el) return;
+      const now = performance.now();
+      if (!force && now - lastSnapChipAt < 120) return;
+      lastSnapChipAt = now;
+      const st = snapIndex.stats;
+      if (!snapIndex.built) { el.textContent = '스냅 인덱스 준비중'; return; }
+      el.textContent = '⚡ 스냅 ' + st.segs.toLocaleString() + '선분·' + st.cells.toLocaleString() + '셀 · 조회 ' +
+        st.lastCandidates.toLocaleString() + '개 (' + st.lastMs.toFixed(2) + 'ms)';
+    }
+
+    // 현재 커서 위치에서 최적 OSNAP 점 찾기 (공간 인덱스 주변 셀 조회)
     function findSnapPoint(sx, sy) {
-      if (!state.osnapEnabled) return null;
+      if (!state.osnapEnabled || !snapIndex.built) return null;
+      const t0 = performance.now();
       const threshPx = state.isPenActive ? 22 : 26;
       const threshWorld = threshPx / state.view.zoom;
       const cursorW = screenToWorld(sx, sy);
+      const idx = snapIndex;
 
       let best = null;
       let bestDist = threshPx;
 
-      // 1) 끝점, 중간점, 중심점, 사분점 우선순위 탐색 (끝점 우선 가중치)
-      for (let i = 0; i < state.snapPoints.length; i++) {
-        const pt = state.snapPoints[i];
+      const q = querySnapIndex(cursorW, threshWorld);
+
+      // 1) 포인트 스냅: 끝점(0.75) > 중심(0.85) > 중간점/사분점(1.0) 가중치
+      const pts = idx.points;
+      for (let i = 0; i < q.candPoints.length; i++) {
+        const pt = pts[q.candPoints[i]];
         if (Math.abs(pt.x - cursorW.x) > threshWorld || Math.abs(pt.y - cursorW.y) > threshWorld) continue;
         const sp = worldToScreen(pt.x, pt.y);
         const d = Math.hypot(sp.x - sx, sp.y - sy);
@@ -895,33 +1111,38 @@
         }
       }
 
-      // 2) 근접 선분 간 교차점 탐색
-      if (state.snapSegments.length <= 2500) {
-        const nearSegs = [];
-        for (let i = 0; i < state.snapSegments.length; i++) {
-          const s = state.snapSegments[i];
-          const minSx = Math.min(s.x1, s.x2) - threshWorld;
-          const maxSx = Math.max(s.x1, s.x2) + threshWorld;
-          const minSy = Math.min(s.y1, s.y2) - threshWorld;
-          const maxSy = Math.max(s.y1, s.y2) + threshWorld;
-          if (cursorW.x >= minSx && cursorW.x <= maxSx && cursorW.y >= minSy && cursorW.y <= maxSy) {
-            nearSegs.push(s);
-          }
-        }
-        for (let i = 0; i < nearSegs.length && i < 25; i++) {
-          for (let j = i + 1; j < nearSegs.length && j < 25; j++) {
-            const inter = segmentIntersection(nearSegs[i], nearSegs[j]);
-            if (inter) {
-              const sp = worldToScreen(inter.x, inter.y);
-              const d = Math.hypot(sp.x - sx, sp.y - sy);
-              if (d < threshPx && d * 0.8 < bestDist) {
-                bestDist = d * 0.8;
-                best = { wx: inter.x, wy: inter.y, type: 'inter', label: '교차점' };
-              }
-            }
+      // 2) 교차점 스냅: 커서 반경을 실제로 지나는 선분만 골라 쌍별 교차 계산
+      const segs = idx.segs;
+      const near = [];
+      for (let i = 0; i < q.candSegs.length; i++) {
+        const s = segs[q.candSegs[i]];
+        const dd = pointToSegmentDist(cursorW.x, cursorW.y, s);
+        if (dd <= threshWorld) near.push({ s, dd });
+      }
+      const NEAR_SEG_CAP = 24;
+      if (near.length > NEAR_SEG_CAP) {
+        near.sort((a, b) => a.dd - b.dd);
+        near.length = NEAR_SEG_CAP;
+      }
+      for (let i = 0; i < near.length; i++) {
+        for (let j = i + 1; j < near.length; j++) {
+          const inter = segmentIntersection(near[i].s, near[j].s);
+          if (!inter) continue;
+          const sp = worldToScreen(inter.x, inter.y);
+          const d = Math.hypot(sp.x - sx, sp.y - sy);
+          if (d < threshPx && d * 0.8 < bestDist) {
+            bestDist = d * 0.8;
+            best = { wx: inter.x, wy: inter.y, type: 'inter', label: '교차점' };
           }
         }
       }
+
+      const st = idx.stats;
+      st.lastCandidates = q.candPoints.length + q.candSegs.length;
+      st.lastNearSegs = near.length;
+      st.lastCells = q.visited;
+      st.lastMs = performance.now() - t0;
+      updateSnapChip(false);
       return best;
     }
 
@@ -929,6 +1150,7 @@
     function loadMrPreset() {
       state.docName = '전북대 MR Vida 3.0T 표준 평면도';
       state.unitScale = 1.0;
+      state.source = { kind: 'preset' };
       document.getElementById('docNameDisplay').textContent = state.docName;
       document.getElementById('scaleRatioDisplay').textContent = '1:1 (mm)';
       state.entities = [
@@ -1290,6 +1512,7 @@
           updateMetricsUI(areaM2, lenMm);
           state.completedMeasurements.push({ type: 'area', points: rectPts, value: areaM2, text: `${areaM2.toFixed(2)} m²` });
           state.points = [];
+          scheduleRecoverySave();
           setMode('select');
         }
       }
@@ -1319,6 +1542,7 @@
             state.view.zoom = newZoom;
           }
           state.lastPinchDist = dist;
+          viewDirty = true;
           render();
           return;
         }
@@ -1330,6 +1554,7 @@
       if (state.isDragging) {
         state.view.x = sx - state.dragStart.x;
         state.view.y = sy - state.dragStart.y;
+        viewDirty = true;
         render();
         return;
       }
@@ -1356,11 +1581,13 @@
       }
     });
 
+    let viewDirty = false;
     function clearPointer(e) {
       state.activePointers.delete(e.pointerId);
       if (state.activePointers.size < 2) state.lastPinchDist = 0;
       state.isDragging = false;
       loupe.style.display = 'none';
+      if (viewDirty) { viewDirty = false; scheduleRecoverySave(700); }
     }
     canvas.addEventListener('pointerup', clearPointer);
     canvas.addEventListener('pointercancel', clearPointer);
@@ -1377,6 +1604,7 @@
         state.completedMeasurements.push({ type: 'area', points: [...state.points], value: areaM2, text: `${areaM2.toFixed(2)} m²` });
       }
       state.points = [];
+      scheduleRecoverySave();
       setMode('select');
       render();
     }
@@ -1416,6 +1644,8 @@
       state.view.x = mx - (mx - state.view.x) * (newZoom / state.view.zoom);
       state.view.y = my - (my - state.view.y) * (newZoom / state.view.zoom);
       state.view.zoom = newZoom;
+      viewDirty = true;
+      scheduleRecoverySave(900);
       render();
     }, { passive: false });
 
@@ -1604,6 +1834,7 @@
       state.points = [];
       setMode('select');
       showToast(`스케일 보정 완료 (1단위 = ${state.unitScale.toFixed(2)} mm)`);
+      scheduleRecoverySave(100);
     });
 
     // --- 툴바 컨트롤 ---
@@ -1641,11 +1872,12 @@
       render();
     });
 
-    document.getElementById('btnFit').addEventListener('click', fitToScreen);
+    document.getElementById('btnFit').addEventListener('click', () => { fitToScreen(); scheduleRecoverySave(200); });
     document.getElementById('btnClear').addEventListener('click', () => {
       state.completedMeasurements = [];
       state.points = [];
       updateMetricsUI(0, 0);
+      scheduleRecoverySave();
       render();
     });
     document.getElementById('btnToggleSidebar').addEventListener('click', () => {
@@ -1660,6 +1892,49 @@
     document.getElementById('btnOpenImg').addEventListener('click', () => {
       document.getElementById('imgPicker').click();
     });
+
+    async function parseDwgEntities(buf) {
+      const libredwg = await getLibreDwg();
+      const dwg = libredwg.dwg_read_data(buf, Dwg_File_Type.DWG);
+      const db = libredwg.convert(dwg);
+      libredwg.dwg_free(dwg);
+      return convertDwgDbToEntities(db);
+    }
+
+    async function parseDxfWithWasm(text) {
+      const libredwg = await getLibreDwg();
+      const dwg = libredwg.dwg_read_data(text, Dwg_File_Type.DXF);
+      const db = libredwg.convert(dwg);
+      libredwg.dwg_free(dwg);
+      return convertDwgDbToEntities(db);
+    }
+
+    function loadImageDataUrl(dataUrl) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('이미지를 불러오지 못했습니다.'));
+        img.src = dataUrl;
+      });
+    }
+
+    // 도면을 새로 연 뒤 공통 상태(스케일·뷰·자동저장)를 맞춘다.
+    function applyLoadedDocument({ entities, bgImage, unitScale, scaleText, source, toastMsg }) {
+      state.bgImage = bgImage || null;
+      state.entities = entities || [];
+      state.unitScale = unitScale;
+      document.getElementById('scaleRatioDisplay').textContent = scaleText;
+      state.source = source;
+      state.points = [];
+      state.snapped = null;
+      state.completedMeasurements = [];
+      updateMetricsUI(0, 0);
+      rebuildSnapIndex();
+      fitToScreen();
+      docPayloadDirty = true;
+      scheduleRecoverySave(60);
+      if (toastMsg) showToast(toastMsg);
+    }
 
     async function handleSelectedFile(file) {
       if (!file) return;
@@ -1683,24 +1958,21 @@
         try {
           showToast('DWG 도면 해석 중... (잠시만 기다려 주세요)', false, true);
           const buf = await file.arrayBuffer();
+          const bufCopy = file.size <= MAX_SOURCE_STORE_BYTES ? buf.slice(0) : null;
           step = 'WASM 엔진 초기화';
-          const libredwg = await getLibreDwg();
+          await getLibreDwg();
           step = 'DWG 바이너리 파싱';
-          const dwg = libredwg.dwg_read_data(buf, Dwg_File_Type.DWG);
-          step = '도면 객체 변환';
-          const db = libredwg.convert(dwg);
-          libredwg.dwg_free(dwg);
-
+          const imported = await parseDwgEntities(buf);
           step = '엔티티 추출';
-          const imported = convertDwgDbToEntities(db);
           if (imported.length > 0) {
-            state.bgImage = null;
-            state.entities = imported;
-            state.unitScale = 1.0;
-            document.getElementById('scaleRatioDisplay').textContent = '1:1 (도면단위)';
-            rebuildSnapIndex();
-            fitToScreen();
-            showToast(`DWG 로드 완료 (${imported.length.toLocaleString()}개 요소)`);
+            applyLoadedDocument({
+              entities: imported,
+              bgImage: null,
+              unitScale: 1.0,
+              scaleText: '1:1 (도면단위)',
+              source: { kind: 'dwg', fileName: file.name, fileType: file.type || '', size: file.size, binary: bufCopy },
+              toastMsg: `DWG 로드 완료 (${imported.length.toLocaleString()}개 요소)`
+            });
           } else {
             showToast('DWG에서 렌더링 가능한 도면 요소를 찾지 못했습니다.', true);
           }
@@ -1714,41 +1986,46 @@
         }
       } else if (ext === 'dxf') {
         const text = await file.text();
-        parseDxfContent(text);
-        if (state.entities.length === 0) {
+        let imported = parseDxfEntities(text);
+        if (imported.length === 0) {
           try {
             showToast('DXF 정밀 해석 중...', false, true);
-            const libredwg = await getLibreDwg();
-            const dwg = libredwg.dwg_read_data(text, Dwg_File_Type.DXF);
-            const db = libredwg.convert(dwg);
-            libredwg.dwg_free(dwg);
-            const imported = convertDwgDbToEntities(db);
-            if (imported.length > 0) {
-              state.entities = imported;
-              showToast(`DXF 로드 완료 (${imported.length.toLocaleString()}개 요소)`);
-            }
+            imported = await parseDxfWithWasm(text);
           } catch (e2) { console.error(e2); }
         }
-        state.bgImage = null;
-        state.unitScale = 1.0;
-        rebuildSnapIndex();
-        fitToScreen();
+        if (imported.length > 0) {
+          applyLoadedDocument({
+            entities: imported,
+            bgImage: null,
+            unitScale: 1.0,
+            scaleText: '1:1 (도면단위)',
+            source: { kind: 'dxf', fileName: file.name, fileType: file.type || '', size: file.size, text: file.size <= MAX_SOURCE_STORE_BYTES ? text : null },
+            toastMsg: `DXF 로드 완료 (${imported.length.toLocaleString()}개 요소)`
+          });
+        } else {
+          showToast('DXF에서 도면 요소를 찾지 못했습니다.', true);
+        }
       } else if (['png', 'jpg', 'jpeg', 'webp', 'svg'].includes(ext) || (file.type && file.type.startsWith('image/'))) {
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          const img = new Image();
-          img.onload = () => {
-            state.bgImage = img;
-            state.entities = [];
-            state.unitScale = 5.0;
-            document.getElementById('scaleRatioDisplay').textContent = '미보정 (스케일 필요)';
-            rebuildSnapIndex();
-            fitToScreen();
-            showToast('도면 이미지 로드 완료! 상단 "스케일"로 기준 길이를 맞춰 주세요.');
-          };
-          img.src = ev.target.result;
-        };
-        reader.readAsDataURL(file);
+        try {
+          const dataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (ev) => resolve(ev.target.result);
+            reader.onerror = () => reject(reader.error || new Error('파일을 읽지 못했습니다.'));
+            reader.readAsDataURL(file);
+          });
+          const img = await loadImageDataUrl(dataUrl);
+          applyLoadedDocument({
+            entities: [],
+            bgImage: img,
+            unitScale: 5.0,
+            scaleText: '미보정 (스케일 필요)',
+            source: { kind: 'image', fileName: file.name, fileType: file.type || '', size: file.size, dataUrl },
+            toastMsg: '도면 이미지 로드 완료! 상단 "스케일"로 기준 길이를 맞춰 주세요.'
+          });
+        } catch (err) {
+          console.error(err);
+          showToast('이미지를 불러오지 못했습니다.', true);
+        }
       } else {
         showToast('지원하지 않는 파일 형식입니다. (.dwg, .dxf, 이미지)', true);
       }
@@ -1842,7 +2119,8 @@
       return out;
     }
 
-    function parseDxfContent(text) {
+    // 간이 DXF 파서: ENTITIES 섹션의 LINE / LWPOLYLINE / CIRCLE를 내부 엔티티로 변환해 반환한다.
+    function parseDxfEntities(text) {
       const lines = text.split(/\r?\n/);
       const entities = [];
       let i = 0, inEntities = false;
@@ -1882,14 +2160,244 @@
           }
         }
       }
-      if (entities.length > 0) {
-        state.entities = entities;
-        showToast(`DXF 로드 완료 (${entities.length}개 요소)`);
-      } else {
-        showToast('DXF에서 도면 요소를 찾지 못했습니다.', true);
+      return entities;
+    }
+
+    // --- IndexedDB 도면 자동 저장 · 마지막 도면 복구 ---
+    // 저장소: IndexedDB 'mts-cad-recovery' / store 'drawings'
+    //   'last'          → 메타데이터(파일명, 저장시각, 스케일, 뷰포트, 측정값 등 — 작음)
+    //   'last-entities' → 파싱된 도면 엔티티 배열
+    //   'last-source'   → 원본 파일(ArrayBuffer / DXF 텍스트 / 이미지 dataURL)
+    const RECOVERY_DB_NAME = 'mts-cad-recovery';
+    const RECOVERY_STORE = 'drawings';
+    const RECOVERY_KEY_META = 'last';
+    const RECOVERY_KEY_ENTITIES = 'last-entities';
+    const RECOVERY_KEY_SOURCE = 'last-source';
+    const MAX_SOURCE_STORE_BYTES = 40 * 1024 * 1024; // 원본 저장 상한 40MB (초과 시 파싱 결과만 저장)
+
+    let recoveryDbPromise = null;
+    let saveTimer = null;
+    let savePending = false;
+    let docPayloadDirty = true;
+    let lastSavedAt = 0;
+    let isRestoring = false;
+    let pendingRecovery = null;
+
+    function openRecoveryDb() {
+      if (!('indexedDB' in window)) return Promise.reject(new Error('IndexedDB 미지원'));
+      if (!recoveryDbPromise) {
+        recoveryDbPromise = new Promise((resolve, reject) => {
+          const req = indexedDB.open(RECOVERY_DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(RECOVERY_STORE)) db.createObjectStore(RECOVERY_STORE);
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        recoveryDbPromise.catch(() => { recoveryDbPromise = null; });
+      }
+      return recoveryDbPromise;
+    }
+
+    function idbRequest(mode, fn) {
+      return openRecoveryDb().then(db => new Promise((resolve, reject) => {
+        let tx;
+        try { tx = db.transaction(RECOVERY_STORE, mode); } catch (err) { reject(err); return; }
+        let req;
+        try { req = fn(tx.objectStore(RECOVERY_STORE)); } catch (err) { reject(err); return; }
+        tx.oncomplete = () => resolve(req ? req.result : undefined);
+        tx.onerror = () => reject(tx.error || (req && req.error));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB 트랜잭션 중단'));
+      }));
+    }
+    function idbGet(key) { return idbRequest('readonly', store => store.get(key)); }
+    function idbPut(key, value) { return idbRequest('readwrite', store => store.put(value, key)); }
+    function idbDelete(key) { return idbRequest('readwrite', store => store.delete(key)); }
+
+    function updateAutosaveChip(mode) {
+      const el = document.getElementById('autosaveChip');
+      if (!el) return;
+      if (mode === 'pending') el.textContent = '💾 자동저장 중…';
+      else if (mode === 'saved') {
+        const d = new Date(lastSavedAt || Date.now());
+        const pad = n => String(n).padStart(2, '0');
+        el.textContent = '💾 자동저장 ' + pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+      }
+      else if (mode === 'restored') el.textContent = '💾 마지막 도면 복구됨';
+      else if (mode === 'error') el.textContent = '⚠️ 자동저장 실패';
+      else if (mode === 'off') el.textContent = '💾 자동저장 미지원';
+      else el.textContent = '💾 자동저장 대기';
+    }
+
+    function buildRecoveryMeta() {
+      const container = document.getElementById('canvas-container');
+      const src = state.source || { kind: 'preset' };
+      return {
+        version: 1,
+        savedAt: Date.now(),
+        docName: state.docName,
+        scaleText: document.getElementById('scaleRatioDisplay').textContent,
+        unitScale: state.unitScale,
+        view: { x: state.view.x, y: state.view.y, zoom: state.view.zoom },
+        viewport: { w: container.clientWidth, h: container.clientHeight },
+        metrics: { areaM2: currentMeasuredAreaM2, lenMm: currentMeasuredLenM * 1000 },
+        measurements: state.completedMeasurements,
+        sourceMeta: { kind: src.kind || 'preset', fileName: src.fileName || null, size: src.size || 0 }
+      };
+    }
+
+    function scheduleRecoverySave(delay = 400) {
+      if (isRestoring || !('indexedDB' in window)) return;
+      savePending = true;
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => { saveTimer = null; flushRecoverySave(); }, delay);
+      updateAutosaveChip('pending');
+    }
+
+    async function flushRecoverySave() {
+      if (!savePending || isRestoring) return;
+      savePending = false;
+      try {
+        const src = state.source || { kind: 'preset' };
+        if (docPayloadDirty) {
+          // 원본 → 엔티티 → 메타 순서로 저장해 어느 시점에 끊겨도 짝이 맞게 한다.
+          await idbPut(RECOVERY_KEY_SOURCE, src);
+          await idbPut(RECOVERY_KEY_ENTITIES, state.entities);
+          docPayloadDirty = false;
+        }
+        const meta = buildRecoveryMeta();
+        await idbPut(RECOVERY_KEY_META, meta);
+        lastSavedAt = meta.savedAt;
+        updateAutosaveChip('saved');
+      } catch (err) {
+        console.warn('도면 자동 저장 실패', err);
+        updateAutosaveChip('error');
       }
     }
 
+    function flushRecoveryOnHide() {
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+      if (savePending) flushRecoverySave();
+    }
+    window.addEventListener('pagehide', flushRecoveryOnHide);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushRecoveryOnHide();
+    });
+
+    function showRecoveryBanner(rec) {
+      pendingRecovery = rec;
+      const d = new Date(rec.savedAt);
+      const pad = n => String(n).padStart(2, '0');
+      const when = pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+      const kind = rec.sourceMeta && rec.sourceMeta.kind;
+      const kindLabel = kind === 'dwg' ? 'DWG' : kind === 'dxf' ? 'DXF' : kind === 'image' ? '사진도면' : '기본 도면';
+      const measCount = Array.isArray(rec.measurements) ? rec.measurements.length : 0;
+      document.getElementById('recoveryMeta').textContent =
+        kindLabel + ' · ' + (rec.docName || '도면') + ' · ' + when + ' 저장' + (measCount ? ' · 측정 ' + measCount + '건' : '');
+      document.getElementById('recovery-banner').style.display = 'flex';
+    }
+
+    document.getElementById('btnRecoveryRestore').addEventListener('click', async () => {
+      const rec = pendingRecovery;
+      document.getElementById('recovery-banner').style.display = 'none';
+      pendingRecovery = null;
+      if (rec) await restoreRecoveryRecord(rec, false);
+    });
+
+    document.getElementById('btnRecoveryDismiss').addEventListener('click', async () => {
+      document.getElementById('recovery-banner').style.display = 'none';
+      pendingRecovery = null;
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+      savePending = false;
+      try {
+        await Promise.all([idbDelete(RECOVERY_KEY_META), idbDelete(RECOVERY_KEY_ENTITIES), idbDelete(RECOVERY_KEY_SOURCE)]);
+      } catch (e) { console.warn('복구 기록 삭제 실패', e); }
+      updateAutosaveChip('idle');
+      showToast('복구 기록을 지우고 새로 시작합니다');
+    });
+
+    async function restoreRecoveryRecord(rec, auto) {
+      if (!rec || isRestoring) return;
+      isRestoring = true;
+      try {
+        showToast('마지막 도면 복구 중...', false, true);
+        const src = (await idbGet(RECOVERY_KEY_SOURCE).catch(() => null)) || { kind: 'preset' };
+        const savedEntities = await idbGet(RECOVERY_KEY_ENTITIES).catch(() => null);
+
+        state.docName = rec.docName || '마지막 도면';
+        document.getElementById('docNameDisplay').textContent = state.docName;
+        state.unitScale = Number.isFinite(rec.unitScale) ? rec.unitScale : 1;
+        document.getElementById('scaleRatioDisplay').textContent = rec.scaleText || '1:1 (도면단위)';
+        state.source = src;
+        state.completedMeasurements = Array.isArray(rec.measurements) ? rec.measurements : [];
+        state.points = [];
+        state.snapped = null;
+        state.mode = 'select';
+        document.querySelectorAll('.tool-btn[data-mode]').forEach(btn => btn.classList.toggle('active', btn.dataset.mode === 'select'));
+        updateMeasureBar();
+
+        if (src.kind === 'image' && src.dataUrl) {
+          state.bgImage = await loadImageDataUrl(src.dataUrl);
+          state.entities = [];
+        } else {
+          state.bgImage = null;
+          let ents = Array.isArray(savedEntities) ? savedEntities : null;
+          if (!ents || ents.length === 0) {
+            // 엔티티 저장본이 없으면 원본에서 다시 파싱한다.
+            if (src.kind === 'dwg' && src.binary) {
+              ents = await parseDwgEntities(src.binary);
+            } else if (src.kind === 'dxf' && src.text) {
+              ents = parseDxfEntities(src.text);
+              if (ents.length === 0) ents = await parseDxfWithWasm(src.text);
+            }
+          }
+          state.entities = ents || [];
+        }
+
+        rebuildSnapIndex();
+        const container = document.getElementById('canvas-container');
+        const vp = rec.viewport;
+        const vpMatches = vp && Math.abs(vp.w - container.clientWidth) < 4 && Math.abs(vp.h - container.clientHeight) < 4;
+        if (rec.view && vpMatches && Number.isFinite(rec.view.zoom) && rec.view.zoom > 0) {
+          state.view = { x: rec.view.x, y: rec.view.y, zoom: rec.view.zoom };
+          render();
+        } else {
+          fitToScreen();
+        }
+        const m = rec.metrics || {};
+        updateMetricsUI(Number(m.areaM2) || 0, Number(m.lenMm) || 0);
+        docPayloadDirty = false;
+        lastSavedAt = rec.savedAt || Date.now();
+        updateAutosaveChip('restored');
+        showToast((auto ? '마지막 도면 자동 복구 완료 (' : '마지막 도면 복구 완료 (') + state.docName + ')');
+      } catch (err) {
+        console.error(err);
+        docPayloadDirty = true;
+        showToast('도면 복구 실패: ' + (err && err.message ? err.message : String(err)), true);
+      } finally {
+        isRestoring = false;
+      }
+    }
+
+    async function initRecovery() {
+      if (!('indexedDB' in window)) { updateAutosaveChip('off'); return; }
+      // 첫 로드에서는 현재 프리셋을 '새 문서' 상태로 둔다(자동 저장은 사용자 동작 후부터).
+      docPayloadDirty = true;
+      let rec = null;
+      try { rec = await idbGet(RECOVERY_KEY_META); } catch (err) { console.warn('IndexedDB 열기 실패', err); updateAutosaveChip('off'); return; }
+      if (!rec || !rec.savedAt) { updateAutosaveChip('idle'); return; }
+      const navEntry = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || null;
+      const isReload = Boolean(navEntry && navEntry.type === 'reload');
+      if (isReload) {
+        await restoreRecoveryRecord(rec, true);
+      } else {
+        showRecoveryBanner(rec);
+        updateAutosaveChip('idle');
+      }
+    }
+
+    // --- 내보내기 & 인쇄 ---
     // --- 내보내기 & 인쇄 ---
     document.getElementById('btnCopyQuote').addEventListener('click', () => {
       let txt = `[MTS 현장 견적 요약서 - ${state.docName}]\n`;
@@ -1914,6 +2422,7 @@
     resizeCanvas();
     loadMrPreset();
     renderQuoteTable();
+    initRecovery();
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
